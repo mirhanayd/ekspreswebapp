@@ -153,6 +153,7 @@ export function RouteMap({
   zoomRef.current = zoomTo;
   const [slots, setSlots] = useState<Slot[]>([]);
   const [ready, setReady] = useState(false);
+  const [unsupported, setUnsupported] = useState(false);
   const [mode, setMode] = useState<CameraMode>('follow');
   const modeRef = useRef(mode);
   modeRef.current = mode;
@@ -227,7 +228,18 @@ export function RouteMap({
       zoom: 8,
       attributionControl: { compact: true },
       locale: MAP_TEXT,
+      // North stays up: a pinch easily turns the map, and the bus arrow would then point wrong.
+      dragRotate: false,
+      pitchWithRotate: false,
+      touchPitch: false,
     });
+    // Without WebGL 2 MapLibre leaves a half-built map that cannot even be removed.
+    if (!instance.painter) {
+      setUnsupported(true);
+      return;
+    }
+    instance.touchZoomRotate.disableRotation();
+    instance.keyboard.disableRotation();
     map.current = instance;
 
     let baseMapLoaded = false;
@@ -369,6 +381,12 @@ export function RouteMap({
   return (
     <div className="map-fill">
       <div ref={container} className="map-canvas" />
+      {unsupported ? (
+        <p className="map-missing">
+          Bu telefonun tarayıcısı haritayı açamıyor. Duraklar ve yolcular aşağıda çalışmaya devam
+          eder.
+        </p>
+      ) : null}
       {slots.map((slot) => createPortal(renderDot(slot.stop), slot.dot, `dot-${slot.stop.id}`))}
       {slots.map((slot) =>
         createPortal(renderBubble(slot.stop), slot.bubble, `bubble-${slot.stop.id}`),

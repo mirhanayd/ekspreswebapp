@@ -121,7 +121,7 @@ export function TodayScreen({
           className="avatar"
           aria-label={`Profil: ${driver?.firstName ?? 'Şoför'}`}
         >
-          {initials}
+          <span aria-hidden>{initials}</span>
           <i aria-hidden />
         </Link>
       </header>
@@ -195,13 +195,13 @@ export function TodayScreen({
                   <small>{formatTime(stop.time)}</small>
                   <span className="rail-counts" data-passed={passed}>
                     {down > 0 ? (
-                      <span data-tone="down" aria-label={`${down} inecek`}>
+                      <span role="img" data-tone="down" aria-label={`${down} inecek`}>
                         <ArrowDown size={11} strokeWidth={3.4} aria-hidden />
                         {down}
                       </span>
                     ) : null}
                     {up > 0 ? (
-                      <span data-tone="up" aria-label={`${up} binecek`}>
+                      <span role="img" data-tone="up" aria-label={`${up} binecek`}>
                         <ArrowUp size={11} strokeWidth={3.4} aria-hidden />
                         {up}
                       </span>

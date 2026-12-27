@@ -1,6 +1,6 @@
 'use client';
 
-import { type FormEvent, useMemo, useState } from 'react';
+import { type FormEvent, useState } from 'react';
 import { Clock, TriangleAlert } from 'lucide-react';
 import { Dialog, DialogActions } from '@/components/Dialog';
 import { messageOf, request } from '@/lib/admin-client';
@@ -62,13 +62,10 @@ export function TripForm({
     departure && route?.durationMinutes
       ? new Date(departure.getTime() + route.durationMinutes * MINUTE_MS)
       : null;
-  const conflict = useMemo(
-    () =>
-      busId && departure && arrival
-        ? busConflict(trips, { busId, departureTime: departure, arrivalTime: arrival }, trip?.id)
-        : undefined,
-    [arrival?.getTime(), busId, departure?.getTime(), trip?.id, trips],
-  );
+  const conflict =
+    busId && departure && arrival
+      ? busConflict(trips, { busId, departureTime: departure, arrivalTime: arrival }, trip?.id)
+      : undefined;
 
   /** The last price asked for on this route, unless the operator already typed one. */
   function chooseRoute(id: string) {

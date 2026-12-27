@@ -102,11 +102,12 @@ export function TripsBoard({
     ? trips.find((trip) => trip.id === requested)
     : (template ?? suggested);
 
+  // Only for the trip the page was opened with; later choices scroll by themselves.
+  const opened = useRef(requested);
   useEffect(() => {
-    if (requested && window.matchMedia('(max-width: 1279px)').matches) {
+    if (opened.current && window.matchMedia('(max-width: 1279px)').matches) {
       panel.current?.scrollIntoView({ block: 'start' });
     }
-    // Only for the trip the page was opened with; later choices scroll by themselves.
   }, []);
 
   /** Reads the page again under another address; `also` takes effect together with the answer. */
@@ -222,8 +223,7 @@ export function TripsBoard({
                             event.stopPropagation();
                             select(trip.id);
                           }}
-                          className="min-h-11 text-left"
-                          aria-label={`${formatClock(trip.departureTime)} ${trip.originName} → ${trip.destinationName} seferini aç`}
+                          className="relative min-h-11 text-left"
                           aria-pressed={active}
                         >
                           <span className="block font-medium">
@@ -231,6 +231,9 @@ export function TripsBoard({
                           </span>
                           <span className="block font-mono text-xs text-adm-muted">
                             {tripCode(trip.id)}
+                          </span>
+                          <span className="sr-only">
+                            {trip.originName} → {trip.destinationName} seferini aç
                           </span>
                         </button>
                       </td>

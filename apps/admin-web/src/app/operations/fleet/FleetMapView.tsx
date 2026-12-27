@@ -74,6 +74,7 @@ export default function FleetMapView({
   const markers = useRef(new Map<string, maplibregl.Marker>());
   const [ready, setReady] = useState(false);
   const [trips, setTrips] = useState(initialTrips);
+  const [unsupported, setUnsupported] = useState(false);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [chosenTripId, setChosenTripId] = useState(initialTripId);
@@ -91,7 +92,17 @@ export default function FleetMapView({
       zoom: 7.4,
       attributionControl: { compact: true },
       locale: MAP_TEXT,
+      dragRotate: false,
+      pitchWithRotate: false,
+      touchPitch: false,
     });
+    // Without WebGL 2 MapLibre leaves a half-built map that cannot even be removed.
+    if (!map.painter) {
+      setUnsupported(true);
+      return;
+    }
+    map.touchZoomRotate.disableRotation();
+    map.keyboard.disableRotation();
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     mapRef.current = map;
     let stopLoading: (() => void) | undefined;
@@ -132,11 +143,9 @@ export default function FleetMapView({
     show(linked.length ? linked : initialTrips, 0);
   }, [initialTripId, initialTrips, ready, show]);
 
-  // The routes only change when a trip starts, ends or is selected, not with every position.
-  const routesKey = `${selectedTripId}|${trips.map((trip) => trip.tripId).join()}`;
   useEffect(() => {
     if (ready && mapRef.current) showRoutes(mapRef.current, trips, selectedTripId);
-  }, [ready, routesKey]);
+  }, [ready, selectedTripId, trips]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -285,6 +294,11 @@ export default function FleetMapView({
         <div className="relative min-w-0">
           <div className="surface relative h-[22rem] overflow-hidden sm:h-[32rem] lg:h-[40rem]">
             <div ref={container} className="h-full w-full" />
+            {unsupported ? (
+              <p className="absolute inset-x-6 top-1/3 text-center text-sm text-adm-muted">
+                Bu tarayıcı haritayı açamıyor. Araçları listeden izleyebilirsiniz.
+              </p>
+            ) : null}
             <span
               className={`absolute left-3 top-3 inline-flex h-8 items-center gap-2 rounded-full bg-white px-3 text-sm font-medium shadow-card ring-1 ring-adm-line ${
                 liveCount && !failed ? 'text-[#166534]' : 'text-adm-muted'

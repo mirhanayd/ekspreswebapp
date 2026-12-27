@@ -265,14 +265,16 @@ export default async function DashboardPage() {
                   <TableCell className="whitespace-nowrap">
                     <Link
                       href={`/operations/trips?trip=${trip.id}`}
-                      className="group block min-h-11"
-                      aria-label={`${formatDayTime(trip.departureTime)} ${trip.originName} → ${trip.destinationName} seferini aç`}
+                      className="group relative block min-h-11"
                     >
                       <span className="block font-medium group-hover:underline">
                         {formatClock(trip.departureTime)}
                       </span>
                       <span className="block text-xs text-adm-muted">
                         {formatDay(trip.departureTime)}
+                      </span>
+                      <span className="sr-only">
+                        {trip.originName} → {trip.destinationName} seferini aç
                       </span>
                     </Link>
                   </TableCell>
