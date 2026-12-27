@@ -53,7 +53,10 @@ function seatAria(
           : ' bindi';
     who.push(`${b.name}${text}`);
   }
-  if (!a && !b && t) who.push(`${t.name}, ${stops[t.to]?.short} yolcusu`);
+  if (!a && !b && t) {
+    const unmarked = t.status === 'pending' ? ', binişi işaretlenmedi' : '';
+    who.push(`${t.name}, ${stops[t.to]?.short} yolcusu${unmarked}`);
+  }
   return `Koltuk ${no}${who.length ? `: ${who.join(', ')}` : ', boş'}`;
 }
 
@@ -300,7 +303,9 @@ function BusPlanView({
                 className="plan-label"
                 data-side={label.side}
                 data-dim={dim}
-                aria-label={`${label.lines.map((line) => line.person.short).join(' ve ')}, koltuk ${label.seatNo} bilgisini aç`}
+                // The seat it points to opens the same card and says more.
+                aria-hidden
+                tabIndex={-1}
                 onClick={() => onOpen(label.seatNo)}
                 style={{
                   left: label.side === 'L' ? undefined : label.x,

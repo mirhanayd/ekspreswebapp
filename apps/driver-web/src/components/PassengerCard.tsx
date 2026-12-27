@@ -28,6 +28,20 @@ type Action = {
 
 function describe({ person, role }: CardEntry, mark: MarkStatus) {
   const { status, name } = person;
+  const absent: Action = {
+    label: 'Gelmedi',
+    Icon: X,
+    tone: 'plain',
+    grow: 0.85,
+    run: () => mark(person, 'no_show', `${name} gelmedi olarak işaretlendi`),
+  };
+  const arrived: Action = {
+    label: 'Bindi',
+    Icon: Check,
+    tone: 'up',
+    grow: 1.15,
+    run: () => mark(person, 'boarded', `${name} bindi`),
+  };
   if (role === 'down') {
     if (status === 'alighted') {
       return {
@@ -50,11 +64,13 @@ function describe({ person, role }: CardEntry, mark: MarkStatus) {
       RoleIcon: ArrowDown,
       tone: 'down',
       actions: [
+        // Never marked at their own stop: they may not have come at all.
+        ...(status === 'pending' ? [absent] : []),
         {
           label: 'İndi',
           Icon: ArrowDown,
           tone: 'down',
-          grow: 1,
+          grow: 1.15,
           run: () => mark(person, 'alighted', `${name} indi`),
         },
       ] as Action[],
@@ -66,22 +82,7 @@ function describe({ person, role }: CardEntry, mark: MarkStatus) {
         roleLabel: 'BİNİYOR',
         RoleIcon: ArrowUp,
         tone: 'up',
-        actions: [
-          {
-            label: 'Gelmedi',
-            Icon: X,
-            tone: 'plain',
-            grow: 0.85,
-            run: () => mark(person, 'no_show', `${name} gelmedi olarak işaretlendi`),
-          },
-          {
-            label: 'Bindi',
-            Icon: Check,
-            tone: 'up',
-            grow: 1.15,
-            run: () => mark(person, 'boarded', `${name} bindi`),
-          },
-        ] as Action[],
+        actions: [absent, arrived],
       };
     }
     const noShow = status === 'no_show';
@@ -98,6 +99,14 @@ function describe({ person, role }: CardEntry, mark: MarkStatus) {
           run: () => mark(person, 'pending', `${name} yeniden bekleniyor`),
         },
       ] as Action[],
+    };
+  }
+  if (status === 'pending') {
+    return {
+      roleLabel: 'BİNİŞİ İŞARETLENMEDİ',
+      RoleIcon: ArrowRight,
+      tone: 'stay',
+      actions: [absent, arrived],
     };
   }
   return {

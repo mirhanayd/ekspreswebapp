@@ -7,6 +7,7 @@ import {
   initialProgress,
   isWaiting,
   seatState,
+  shownCounts,
   stopCounts,
   tripPeople,
   tripStops,
@@ -56,6 +57,12 @@ describe('seat state at a stop', () => {
     const joining = person({ id: 'b', from: 2, to: 3, status: 'pending' });
     expect(kind([left, joining])).toBe('up');
   });
+
+  it('keeps someone nobody marked in sight after the bus has left their stop', () => {
+    const unmarked = person({ from: 0, to: 2, status: 'pending' });
+    expect([0, 1, 2].map((stop) => kind([unmarked], stop))).toEqual(['up', 'occ', 'down']);
+    expect([0, 1, 2].map((stop) => isWaiting(unmarked, stop))).toEqual([true, false, true]);
+  });
 });
 
 describe('stop counts', () => {
@@ -70,6 +77,12 @@ describe('stop counts', () => {
 
   it('leaves no-shows out of those getting off but counts them among those getting on', () => {
     expect(stopCounts(people, 1)).toEqual({ down: 2, downDone: 1, up: 3, upDone: 1, upNo: 1 });
+  });
+
+  it('names who is still to come and, behind the bus, who came', () => {
+    const counts = { down: 5, downDone: 1, up: 6, upDone: 3, upNo: 1 };
+    expect(shownCounts(counts, false)).toEqual({ down: 4, up: 2 });
+    expect(shownCounts(counts, true)).toEqual({ down: 1, up: 3 });
   });
 
   it('treats only unhandled passengers as waiting', () => {

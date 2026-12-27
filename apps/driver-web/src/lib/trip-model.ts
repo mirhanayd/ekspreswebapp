@@ -100,35 +100,51 @@ export function stopCounts(people: Person[], stop: number): StopCounts {
   return counts;
 }
 
+/** Who still gets off and on at a stop or, once the bus has left it, who did. */
+export function shownCounts(counts: StopCounts, passed: boolean) {
+  return passed
+    ? { down: counts.downDone, up: counts.upDone }
+    : { down: counts.down - counts.downDone, up: counts.up - counts.upDone - counts.upNo };
+}
+
+/**
+ * On the bus as far as anyone knows. Someone who was never marked although the bus has left their
+ * stop counts too: they stay in sight until the driver says how it was.
+ */
+export function isRiding(person: Person, stop: number) {
+  return person.status === 'boarded' || (person.status === 'pending' && person.from < stop);
+}
+
 export function seatState(people: Person[], seat: string, stop: number): SeatState {
   let alighting: Person | null = null;
   let boarding: Person | null = null;
   let through: Person | null = null;
   for (const person of people) {
     if (person.seat !== seat) continue;
-    if (person.to === stop && (person.status === 'boarded' || person.status === 'alighted')) {
+    if (person.to === stop && (isRiding(person, stop) || person.status === 'alighted')) {
       alighting = person;
     } else if (person.from === stop) {
       boarding = person;
-    } else if (person.from < stop && person.to > stop && person.status === 'boarded') {
+    } else if (person.from < stop && person.to > stop && isRiding(person, stop)) {
       through = person;
     }
   }
 
   let kind: SeatKind = 'empty';
-  if (alighting?.status === 'boarded') kind = boarding?.status === 'pending' ? 'swap' : 'down';
-  else if (boarding?.status === 'pending') kind = 'up';
+  if (alighting && alighting.status !== 'alighted') {
+    kind = boarding?.status === 'pending' ? 'swap' : 'down';
+  } else if (boarding?.status === 'pending') kind = 'up';
   else if (boarding?.status === 'boarded') kind = 'upDone';
   else if (boarding?.status === 'no_show') kind = 'noshow';
   else if (through) kind = 'occ';
-  else if (alighting?.status === 'alighted') kind = 'downDone';
+  else if (alighting) kind = 'downDone';
   return { kind, alighting, boarding, through };
 }
 
 /** Still to be handled at this stop: on board and getting off, or waiting to get on. */
 export function isWaiting(person: Person, stop: number) {
   return (
-    (person.to === stop && person.status === 'boarded') ||
+    (person.to === stop && isRiding(person, stop)) ||
     (person.from === stop && person.status === 'pending')
   );
 }

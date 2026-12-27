@@ -6,7 +6,14 @@ import { BusPlan, type StopFilter } from './BusPlan';
 import { PassengerCard, type CardEntry, type MarkStatus } from './PassengerCard';
 import { ablative, formatTime, locative } from '@/lib/format';
 import type { SeatLayoutItem } from '@/lib/seat-plan';
-import { seatState, stopCounts, type Person, type TripStop } from '@/lib/trip-model';
+import {
+  isRiding,
+  isWaiting,
+  seatState,
+  stopCounts,
+  type Person,
+  type TripStop,
+} from '@/lib/trip-model';
 import { useDialog } from '@/lib/use-dialog';
 
 type Phase = 'closed' | 'pre' | 'open' | 'closing';
@@ -166,7 +173,7 @@ export function StopScreen({
       people
         .filter(
           (person) =>
-            person.to === index && (person.status === 'boarded' || person.status === 'alighted'),
+            person.to === index && (isRiding(person, index) || person.status === 'alighted'),
         )
         .sort((a, b) => Number(a.seat) - Number(b.seat)),
     [index, people],
@@ -178,9 +185,7 @@ export function StopScreen({
         .sort((a, b) => Number(a.seat) - Number(b.seat)),
     [index, people],
   );
-  const pending =
-    downRows.filter((person) => person.status === 'boarded').length +
-    upRows.filter((person) => person.status === 'pending').length;
+  const pending = people.filter((person) => isWaiting(person, index)).length;
 
   const eyebrow =
     index === 0
@@ -453,7 +458,7 @@ function ListRow({
   onOpen: (seat: string) => void;
   onMark: MarkStatus;
 }) {
-  const waiting = role === 'down' ? person.status === 'boarded' : person.status === 'pending';
+  const waiting = role === 'down' ? person.status !== 'alighted' : person.status === 'pending';
   const noShow = person.status === 'no_show';
   const sub =
     role === 'down'
@@ -468,7 +473,7 @@ function ListRow({
       <button
         type="button"
         className="row-open"
-        aria-label={`${person.name}, koltuk ${person.seat}, ayrıntıları aç`}
+        aria-haspopup="dialog"
         onClick={() => onOpen(person.seat)}
       >
         <span className="row-seat" data-tone={waiting ? role : 'done'}>
@@ -484,7 +489,7 @@ function ListRow({
           type="button"
           className="quick"
           data-tone={role}
-          aria-label={`${person.name} ${role === 'down' ? 'indi' : 'bindi'} olarak işaretle`}
+          aria-label={`${role === 'down' ? 'İndi' : 'Bindi'}, ${person.name}`}
           onClick={() =>
             role === 'down'
               ? onMark(person, 'alighted', `${person.name} indi`)

@@ -95,7 +95,6 @@ type DriverContextValue = {
   /** When the server last confirmed a position, in milliseconds. */
   lastLocationAt: number | null;
   latestPosition: DriverMapPosition | null;
-  counts: { total: number; boarded: number; alighted: number; pending: number; noShow: number };
   // eslint-disable-next-line no-unused-vars
   switchTrip: (tripId: string) => Promise<void>;
   // eslint-disable-next-line no-unused-vars
@@ -458,17 +457,6 @@ export function DriverProvider({
     };
   }, [idle, requestWakeLock]);
 
-  const counts = useMemo(() => {
-    const manifest = trip?.manifest || [];
-    return {
-      total: manifest.length,
-      boarded: manifest.filter((item) => item.boardingStatus === 'boarded').length,
-      alighted: manifest.filter((item) => item.boardingStatus === 'alighted').length,
-      pending: manifest.filter((item) => item.boardingStatus === 'pending').length,
-      noShow: manifest.filter((item) => item.boardingStatus === 'no_show').length,
-    };
-  }, [trip]);
-
   const setTripStatus = useCallback(
     async (status: string) => {
       if (!trip || statusBusy) return false;
@@ -671,7 +659,6 @@ export function DriverProvider({
       unsentMarks,
       lastLocationAt,
       latestPosition,
-      counts,
       switchTrip,
       setTripStatus,
       setPassengerStatus,
@@ -681,7 +668,6 @@ export function DriverProvider({
       logout,
     }),
     [
-      counts,
       dismissNotice,
       driver,
       gpsMessage,

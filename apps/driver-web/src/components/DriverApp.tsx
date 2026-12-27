@@ -11,6 +11,7 @@ import { TodayScreen } from './TodayScreen';
 import { formatDuration, formatTime } from '@/lib/format';
 import {
   initialProgress,
+  isRiding,
   routeCoordinates,
   tripPeople,
   tripStops,
@@ -68,7 +69,6 @@ export function DriverApp() {
     gpsMessage,
     notice,
     dismissNotice,
-    counts,
     sharing,
     statusBusy,
     unsentMarks,
@@ -280,7 +280,7 @@ export function DriverApp() {
     setLeaving(true);
     try {
       const updates = people.flatMap((person) => {
-        if (person.to === here && person.status === 'boarded') {
+        if (person.to === here && isRiding(person, here)) {
           return [setPassengerStatus(person.id, 'alighted')];
         }
         if (person.from === here && person.status === 'pending') {
@@ -293,7 +293,7 @@ export function DriverApp() {
       if (last) {
         const carried = people.filter(
           (person) =>
-            person.status === 'alighted' || (person.to === here && person.status === 'boarded'),
+            person.status === 'alighted' || (person.to === here && isRiding(person, here)),
         ).length;
         if (!(await setTripStatus('completed'))) return;
         writeFlow(trip.id, null);
@@ -405,7 +405,7 @@ export function DriverApp() {
                   position={latestPosition}
                   sharing={sharing}
                   lastLocationAt={lastLocationAt}
-                  onboard={counts.boarded}
+                  onboard={people.filter((person) => isRiding(person, stopIndex)).length}
                   plate={trip.bus.plateNumber}
                   onHome={goHome}
                   onArrive={arrive}

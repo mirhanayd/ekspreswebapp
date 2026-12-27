@@ -416,7 +416,7 @@ export async function runDriverUiJourney(baseURL) {
 
     await page.getByRole('button', { name: 'Yolcu listesi' }).click();
     await page
-      .getByRole('button', { name: /indi olarak işaretle$/ })
+      .getByRole('button', { name: /^İndi, / })
       .first()
       .click();
     await expectStatus(manifestStatus, 'alighted');

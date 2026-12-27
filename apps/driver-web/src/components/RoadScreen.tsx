@@ -16,7 +16,14 @@ import { RouteMap } from './RouteMap';
 import { dative, formatDuration, formatKm, formatTime, OPERATIONS_PHONE } from '@/lib/format';
 import { gpsStatus } from '@/lib/gps-status';
 import { measureRoute, projectOnRoute, type Coordinates } from '@/lib/route-math';
-import { firstNames, stopCounts, type Person, type TripStop } from '@/lib/trip-model';
+import {
+  firstNames,
+  isRiding,
+  shownCounts,
+  stopCounts,
+  type Person,
+  type TripStop,
+} from '@/lib/trip-model';
 import { useNow } from '@/lib/use-now';
 
 const PLANNING_SPEED_KPH = 54;
@@ -141,9 +148,8 @@ export function RoadScreen({
     };
   }, [coordinates, position, previous.point, stop.point]);
 
-  const counts = stopCounts(people, stop.index);
   const downList = people.filter(
-    (person) => person.to === stop.index && person.status === 'boarded',
+    (person) => person.to === stop.index && isRiding(person, stop.index),
   );
   const upList = people.filter(
     (person) => person.from === stop.index && person.status === 'pending',
@@ -159,7 +165,6 @@ export function RoadScreen({
 
   const renderBubble = (item: TripStop) => {
     const state = item.index < index ? 'passed' : item.index === index ? 'next' : 'ahead';
-    const itemCounts = stopCounts(people, item.index);
     const passed = state === 'passed';
     return (
       <div
@@ -173,10 +178,7 @@ export function RoadScreen({
           {passed ? (
             <Check size={13} strokeWidth={3.4} className="bubble-tick" aria-label="Geçildi" />
           ) : null}
-          <Counts
-            down={passed ? itemCounts.downDone : itemCounts.down}
-            up={passed ? itemCounts.upDone : itemCounts.up}
-          />
+          <Counts {...shownCounts(stopCounts(people, item.index), passed)} />
         </span>
       </div>
     );
@@ -253,7 +255,7 @@ export function RoadScreen({
               <ArrowDown size={14} strokeWidth={3} aria-hidden />
               İnecek
             </span>
-            <strong className="num">{counts.down}</strong>
+            <strong className="num">{downList.length}</strong>
             <small>{firstNames(downList)}</small>
           </div>
           <div>
@@ -261,7 +263,7 @@ export function RoadScreen({
               <ArrowUp size={14} strokeWidth={3} aria-hidden />
               Binecek
             </span>
-            <strong className="num">{counts.up}</strong>
+            <strong className="num">{upList.length}</strong>
             <small>{firstNames(upList)}</small>
           </div>
         </div>

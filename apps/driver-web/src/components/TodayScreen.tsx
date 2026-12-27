@@ -6,7 +6,7 @@ import { ArrowDown, ArrowRight, ArrowUp } from 'lucide-react';
 import type { DriverIdentity, Trip, TripSummary } from './DriverProvider';
 import { dayLabel, formatDuration, formatTime, formatToday, shortName } from '@/lib/format';
 import { groupTrips } from '@/lib/trip-list';
-import { stopCounts, type Person, type TripStop } from '@/lib/trip-model';
+import { shownCounts, stopCounts, type Person, type TripStop } from '@/lib/trip-model';
 import { useNow } from '@/lib/use-now';
 
 function departureChip(trip: Trip, now: number) {
@@ -49,13 +49,15 @@ function TripRow({
       aria-current={current}
       onClick={() => onSelect(trip.id)}
     >
-      <strong className="num-md">{formatTime(trip.departureTime)}</strong>
+      <span className="trip-when">
+        <strong className="num-md">{formatTime(trip.departureTime)}</strong>
+        {day ? <small>{day}</small> : null}
+      </span>
       <span>
         <b>
           {shortName(trip.route.origin.name)} → {shortName(trip.route.destination.name)}
         </b>
         <small>
-          {day ? `${day} · ` : ''}
           {trip.bus.plateNumber} · {trip.passengerSummary.total} yolcu
         </small>
       </span>
@@ -116,12 +118,8 @@ export function TodayScreen({
           className="logo"
           priority
         />
-        <Link
-          href="/profile"
-          className="avatar"
-          aria-label={`Profil: ${driver?.firstName ?? 'Şoför'}`}
-        >
-          <span aria-hidden>{initials}</span>
+        <Link href="/profile" className="avatar" aria-label={`Profil, ${initials}`}>
+          {initials}
           <i aria-hidden />
         </Link>
       </header>
@@ -183,11 +181,9 @@ export function TodayScreen({
               }}
             />
             {stops.map((stop) => {
-              const counts = stopCounts(people, stop.index);
               const passed = started && stop.index < stopIndex;
               const current = started && stop.index === stopIndex;
-              const down = passed ? counts.downDone : counts.down;
-              const up = passed ? counts.upDone : counts.up;
+              const { down, up } = shownCounts(stopCounts(people, stop.index), passed);
               return (
                 <div key={stop.id} className="rail-stop">
                   <i data-state={passed ? 'passed' : current ? 'current' : 'ahead'} aria-hidden />

@@ -562,9 +562,7 @@ p {
   border-color: #3a3f49;
 }
 
-.trip-row > strong {
-  width: 60px;
-  flex: none;
+.trip-row strong {
   font-size: 19px;
 }
 
@@ -574,6 +572,11 @@ p {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+}
+
+.trip-row > .trip-when {
+  flex: 0 0 64px;
+  white-space: nowrap;
 }
 
 .trip-row b {
