@@ -1,7 +1,6 @@
 import Link from 'next/link';
 import { BusFront } from 'lucide-react';
 import { getLocations, getTrips } from '@/lib/server-transport';
-import { getSeatMap } from '@/lib/server-seats';
 import { BackButton } from '@/components/nav/BackButton';
 import {
   dateFromIso,
@@ -20,24 +19,8 @@ type SearchResult = {
   trip: { id: string; departureTime: string; arrivalTime: string; basePrice: number };
   route: { originId: string; destinationId: string };
   bus: { seatLayout?: { layout?: string }; totalSeats?: number };
+  availableSeats: number;
 };
-
-type Availability = { available: number; total: number } | null;
-
-/** Live seat inventory per trip, from the public seat-map endpoint. */
-async function loadAvailability(tripId: string): Promise<Availability> {
-  try {
-    const data = (await getSeatMap(tripId)) as { seats?: Array<{ status: string }> };
-    const seats = data.seats ?? [];
-    if (!seats.length) return null;
-    return {
-      available: seats.filter((seat) => seat.status === 'available').length,
-      total: seats.length,
-    };
-  } catch {
-    return null;
-  }
-}
 
 const DAYS_IN_STRIP = 14;
 
@@ -79,7 +62,6 @@ export default async function SearchPage({
   const sorted = [...results].sort(
     (a, b) => new Date(a.trip.departureTime).getTime() - new Date(b.trip.departureTime).getTime(),
   );
-  const availability = await Promise.all(sorted.map((item) => loadAvailability(item.trip.id)));
 
   const dayHref = (value: string) => {
     const params = new URLSearchParams();
@@ -158,15 +140,15 @@ export default async function SearchPage({
         ) : null}
 
         {sorted.map((item, index) => {
-          const seats = availability[index];
-          const scarce = seats ? seats.available <= 6 : false;
-          const total = seats?.total ?? item.bus.totalSeats;
+          const seats = item.availableSeats;
+          const scarce = seats <= 6;
+          const total = item.bus.totalSeats;
           const departure = formatTime(item.trip.departureTime);
           return (
             <Link
               key={item.trip.id}
               href={`/trips/${item.trip.id}/seats`}
-              aria-label={`${departure} seferi${seats ? `, ${seats.available} boş koltuk` : ''}, ${formatTl(item.trip.basePrice)}`}
+              aria-label={`${departure} seferi, ${seats} boş koltuk, ${formatTl(item.trip.basePrice)}`}
               className="rise flex flex-col gap-[14px] rounded-3xl border border-sk-line bg-white px-4 pb-[14px] pt-4 text-inherit no-underline"
               style={{ '--i': index } as React.CSSProperties}
             >
@@ -204,13 +186,11 @@ export default async function SearchPage({
                     {item.bus.seatLayout?.layout ?? '2+1'}
                     {total ? ` · ${total} koltuk` : ''}
                   </span>
-                  {seats ? (
-                    <span
-                      className={`chip ${scarce ? 'bg-sk-tint text-sk-brandInk' : 'bg-sk-okBg text-sk-ok'}`}
-                    >
-                      {scarce ? `Son ${seats.available} koltuk` : `${seats.available} boş koltuk`}
-                    </span>
-                  ) : null}
+                  <span
+                    className={`chip ${scarce ? 'bg-sk-tint text-sk-brandInk' : 'bg-sk-okBg text-sk-ok'}`}
+                  >
+                    {seats === 0 ? 'Dolu' : scarce ? `Son ${seats} koltuk` : `${seats} boş koltuk`}
+                  </span>
                 </span>
                 <span className="text-[22px] font-extrabold">{formatTl(item.trip.basePrice)}</span>
               </span>

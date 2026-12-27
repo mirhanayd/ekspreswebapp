@@ -369,17 +369,48 @@ export async function runServerlessDriverRegression(baseURL) {
         status,
       );
     }
-    for (const status of ['boarding', trip.status]) {
+    // A running trip only moves on: repeating its status is harmless, going back is refused.
+    assert.equal(trip.status, 'in_transit');
+    for (const [status, expected] of [
+      ['in_transit', 200],
+      ['boarding', 409],
+      ['scheduled', 409],
+      ['cancelled', 400],
+    ]) {
       assert.equal(
         (await context.patch(`/api/driver/trips/${trip.id}/status`, { data: { status } })).status(),
-        200,
+        expected,
+        `status ${status} on a running trip`,
       );
     }
-    const location = await context.post(`/api/driver/trips/${trip.id}/location`, {
-      data: { longitude: 41.97, latitude: 37.93, speedKph: 20, headingDeg: 90 },
-    });
+    assert.equal(
+      (
+        await context.patch(`/api/driver/trips/${trip.id}/status`, {
+          data: '{',
+          headers: { 'Content-Type': 'application/json' },
+        })
+      ).status(),
+      400,
+    );
+    const fix = { longitude: 41.97, latitude: 37.93, speedKph: 20, headingDeg: 90 };
+    const sendFix = (data) => context.post(`/api/driver/trips/${trip.id}/location`, { data });
+    const location = await sendFix(fix);
     assert.equal(location.status(), 201);
     assert.equal((await location.json()).source, 'MOBILE_APP');
+    const late = await sendFix({
+      ...fix,
+      longitude: 41.5,
+      recordedAt: new Date(Date.now() - 600_000).toISOString(),
+    });
+    assert.equal((await late.json()).live, false, 'a late GPS fix does not move the bus back');
+    const wrongClock = { ...fix, recordedAt: new Date(Date.now() + 3_600_000).toISOString() };
+    assert.equal((await sendFix(wrongClock)).status(), 400);
+    assert.equal((await context.get('/api/driver/trips/not-a-uuid')).status(), 400);
+    assert.equal(
+      JSON.stringify(detail).includes('@siirtkurtalan.demo'),
+      false,
+      'the manifest carries no passenger e-mail',
+    );
     assert.equal((await context.get(`/api/driver/trips/${randomUUID()}`)).status(), 403);
 
     // The 14:00 run: a stop lists who gets off and on, and seat 17 changes hands at Kurtalan.
@@ -526,9 +557,10 @@ export async function runAlightingNotificationJourney(passengerURL, driverURL) {
       ).status(),
       200,
     );
-    let clock = Date.now() + 3_600_000;
+    // Later than every earlier fix, and within the clock drift the server accepts.
+    let clock = Date.now();
     const fix = async (km) => {
-      clock += 60_000;
+      clock += 5_000;
       const point = pointBeforeRouteEnd(line, km);
       const response = await driver.post(`/api/driver/trips/${ticket.tripId}/location`, {
         data: { ...point, speedKph: 60, recordedAt: new Date(clock).toISOString() },
@@ -643,7 +675,22 @@ export async function runDriverAdministrationJourney(adminURL, driverURL) {
       200,
       'duplicate assignment is idempotent',
     );
-    assert.equal((await first.post('/api/auth/login', { data: driverA })).status(), 200);
+    /** A driver who was handed a temporary password reaches nothing before choosing their own. */
+    const signInFirstTime = async (context, driver) => {
+      assert.equal((await context.post('/api/auth/login', { data: driver })).status(), 200);
+      const refused = await context.get(`/api/driver/trips/${trip.id}`);
+      assert.equal(refused.status(), 403);
+      assert.equal((await refused.json()).code, 'PASSWORD_CHANGE_REQUIRED');
+      const change = (newPassword) =>
+        context.post('/api/auth/password', {
+          data: { currentPassword: driver.password, newPassword },
+        });
+      assert.equal((await change('short')).status(), 400);
+      const changed = await change(`own-password-${randomUUID()}`);
+      assert.equal(changed.status(), 200);
+      assert.deepEqual(await changed.json(), { changed: true });
+    };
+    await signInFirstTime(first, driverA);
     assert.equal((await first.get(`/api/driver/trips/${trip.id}`)).status(), 200);
     const driverCookie = (await first.storageState()).cookies.find(
       (item) => item.name === 'ekspres_driver_access_token',
@@ -663,7 +710,7 @@ export async function runDriverAdministrationJourney(adminURL, driverURL) {
       200,
     );
     assert.equal((await first.get(`/api/driver/trips/${trip.id}`)).status(), 403);
-    assert.equal((await second.post('/api/auth/login', { data: driverB })).status(), 200);
+    await signInFirstTime(second, driverB);
     assert.equal((await second.get(`/api/driver/trips/${trip.id}`)).status(), 200);
     assert.equal((await admin.delete(assignmentURL)).status(), 200);
     assert.equal((await second.get(`/api/driver/trips/${trip.id}`)).status(), 403);
@@ -684,7 +731,7 @@ export async function runDriverAdministrationJourney(adminURL, driverURL) {
       );
     }
     process.stdout.write(
-      'PASS driver admin: provision → assign → driver read → replace/revoke → unassign → deactivate; legacy backend unavailable\n',
+      'PASS driver admin: provision → own password → assign → driver read → replace/revoke → unassign → deactivate; legacy backend unavailable\n',
     );
   } finally {
     await Promise.all([admin.dispose(), first.dispose(), second.dispose()]);

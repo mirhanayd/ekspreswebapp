@@ -1,7 +1,7 @@
-import { notificationService } from '@ekspres/database';
+import { notificationService, readJsonBody } from '@ekspres/database';
 import { NextRequest } from 'next/server';
 import { requirePassenger } from '@/lib/server-auth';
-import { notificationErrorResponse, readJson } from '@/lib/server-notifications';
+import { errorResponse, json } from '@/lib/server-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -11,22 +11,22 @@ export async function POST(request: NextRequest) {
     const principal = await requirePassenger(request);
     await notificationService.saveSubscription(
       principal.id,
-      await readJson(request),
+      await readJsonBody(request),
       request.headers.get('user-agent'),
     );
-    return Response.json({ subscribed: true }, { headers: { 'Cache-Control': 'no-store' } });
+    return json({ subscribed: true });
   } catch (error) {
-    return notificationErrorResponse(error);
+    return errorResponse(error, 'notification operation');
   }
 }
 
 export async function DELETE(request: NextRequest) {
   try {
     const principal = await requirePassenger(request);
-    const body = (await readJson(request)) as { endpoint?: unknown };
-    await notificationService.removeSubscription(principal.id, body?.endpoint);
-    return Response.json({ subscribed: false }, { headers: { 'Cache-Control': 'no-store' } });
+    const body = await readJsonBody(request);
+    await notificationService.removeSubscription(principal.id, body.endpoint);
+    return json({ subscribed: false });
   } catch (error) {
-    return notificationErrorResponse(error);
+    return errorResponse(error, 'notification operation');
   }
 }

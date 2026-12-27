@@ -1,8 +1,8 @@
+import { seatService } from '@ekspres/database';
 import Link from 'next/link';
 import { SeatBooking } from '@/components/seats/SeatBooking';
 import { BackButton } from '@/components/nav/BackButton';
 import { getTripDetails } from '@/lib/server-transport';
-import { getSeatMap } from '@/lib/server-seats';
 import { getSessionUser } from '@/lib/session';
 import { formatLongDate, formatTime, placeShortName } from '@/lib/format';
 
@@ -10,11 +10,14 @@ export const metadata = { title: 'Koltuk seçimi' };
 export const dynamic = 'force-dynamic';
 
 export default async function SeatSelectionPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+  const [{ id }, user] = await Promise.all([params, getSessionUser()]);
   let seatMapData;
   let tripData;
   try {
-    [seatMapData, tripData] = await Promise.all([getSeatMap(id), getTripDetails(id)]);
+    [seatMapData, tripData] = await Promise.all([
+      seatService.getSeatMap(id, user?.id),
+      getTripDetails(id),
+    ]);
   } catch {
     return (
       <div className="flex min-h-[100dvh] flex-col gap-4 px-4 pt-3.5">
@@ -32,7 +35,6 @@ export default async function SeatSelectionPage({ params }: { params: Promise<{ 
     );
   }
 
-  const user = await getSessionUser();
   const originName = tripData.route?.origin?.name ?? 'Kalkış';
   const destinationName = tripData.route?.destination?.name ?? 'Varış';
   const route = `${placeShortName(originName)} → ${placeShortName(destinationName)}`;

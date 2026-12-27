@@ -1,12 +1,16 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest } from 'next/server';
 import { ACCESS_TOKEN_COOKIE } from '@/lib/auth';
+import { driverErrorResponse, driverJson } from '@/lib/server-auth';
 import {
-  authService,
-  DriverBackendError,
+  BOARDING_STATUSES,
+  DRIVER_TRIP_STEPS,
   getDriverStop,
   getDriverTrip,
   listDriverTrips,
+  readJsonBody,
   recordDriverLocation,
+  requireDriver,
+  ServerError,
   updateDriverPassengerStatus,
   updateDriverTripStatus,
 } from '@ekspres/database';
@@ -14,143 +18,52 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const tripStatuses = new Set(['scheduled', 'boarding', 'in_transit', 'completed']);
-const boardingStatuses = new Set(['pending', 'boarded', 'alighted', 'no_show']);
+type Context = { params: Promise<{ path: string[] }> };
 
-function json(message: unknown, status = 200) {
-  const response = NextResponse.json(message, {
-    status,
-    headers: { 'Cache-Control': 'no-store' },
-  });
-  // A revoked or expired session must not leave a stale cookie that bounces / <-> /login.
-  if (status === 401) response.cookies.delete(ACCESS_TOKEN_COOKIE);
-  return response;
+async function statusFrom<T extends string>(
+  request: NextRequest,
+  allowed: readonly T[],
+  message: string,
+) {
+  const { status } = await readJsonBody(request);
+  const match = allowed.find((item) => item === status);
+  if (!match) throw new ServerError(400, message);
+  return match;
 }
 
-async function principal(request: NextRequest) {
-  const token = request.cookies.get(ACCESS_TOKEN_COOKIE)?.value;
-  if (!token) throw new DriverBackendError(401, 'Oturum açmanız gerekiyor.');
-  const user = await authService.session(token);
-  if (user.role !== 'driver') {
-    throw new DriverBackendError(403, 'Bu hesap sürücü uygulamasına yetkili değil.');
-  }
-  return user;
-}
-
-function validateLocation(body: Record<string, unknown>) {
-  const longitude = body.longitude;
-  const latitude = body.latitude;
-  const speedKph = body.speedKph ?? 0;
-  const headingDeg = body.headingDeg ?? 0;
-  const recordedAt = body.recordedAt;
-
-  if (
-    typeof longitude !== 'number' ||
-    longitude < -180 ||
-    longitude > 180 ||
-    typeof latitude !== 'number' ||
-    latitude < -90 ||
-    latitude > 90 ||
-    typeof speedKph !== 'number' ||
-    speedKph < 0 ||
-    speedKph > 180 ||
-    typeof headingDeg !== 'number' ||
-    headingDeg < 0 ||
-    headingDeg > 360 ||
-    (recordedAt !== undefined &&
-      (typeof recordedAt !== 'string' || Number.isNaN(Date.parse(recordedAt))))
-  ) {
-    throw new DriverBackendError(400, 'Konum verisi geçersiz.');
-  }
-
-  return {
-    longitude,
-    latitude,
-    speedKph,
-    headingDeg,
-    recordedAt: recordedAt as string | undefined,
-  };
-}
-
-async function handler(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
+async function handler(request: NextRequest, context: Context) {
   try {
-    const user = await principal(request);
-    const { path } = await context.params;
+    const driver = await requireDriver(request.cookies.get(ACCESS_TOKEN_COOKIE)?.value);
+    const [resource, tripId, section, itemId, ...rest] = (await context.params).path;
+    const route = rest.length
+      ? ''
+      : `${request.method} ${resource}${tripId ? '/:trip' : ''}${section ? `/${section}` : ''}${itemId ? '/:id' : ''}`;
 
-    if (request.method === 'GET' && path.length === 1 && path[0] === 'trips') {
-      return json(await listDriverTrips(user.id));
-    }
-
-    if (request.method === 'GET' && path.length === 2 && path[0] === 'trips') {
-      return json(await getDriverTrip(user.id, path[1]!));
-    }
-
-    if (
-      request.method === 'GET' &&
-      path.length === 4 &&
-      path[0] === 'trips' &&
-      path[2] === 'stops'
-    ) {
-      return json(await getDriverStop(user.id, path[1]!, path[3]!));
-    }
-
-    if (
-      request.method === 'PATCH' &&
-      path.length === 3 &&
-      path[0] === 'trips' &&
-      path[2] === 'status'
-    ) {
-      const body = (await request.json()) as { status?: unknown };
-      if (typeof body.status !== 'string' || !tripStatuses.has(body.status)) {
-        throw new DriverBackendError(400, 'Sefer durumu geçersiz.');
+    switch (route) {
+      case 'GET trips':
+        return driverJson(await listDriverTrips(driver.id));
+      case 'GET trips/:trip':
+        return driverJson(await getDriverTrip(driver.id, tripId!));
+      case 'GET trips/:trip/stops/:id':
+        return driverJson(await getDriverStop(driver.id, tripId!, itemId!));
+      case 'PATCH trips/:trip/status': {
+        const status = await statusFrom(request, DRIVER_TRIP_STEPS, 'Sefer durumu geçersiz.');
+        return driverJson(await updateDriverTripStatus(driver.id, tripId!, status));
       }
-      return json(
-        await updateDriverTripStatus(
-          user.id,
-          path[1]!,
-          body.status as 'scheduled' | 'boarding' | 'in_transit' | 'completed',
-        ),
-      );
-    }
-
-    if (
-      request.method === 'PATCH' &&
-      path.length === 4 &&
-      path[0] === 'trips' &&
-      path[2] === 'passengers'
-    ) {
-      const body = (await request.json()) as { status?: unknown };
-      if (typeof body.status !== 'string' || !boardingStatuses.has(body.status)) {
-        throw new DriverBackendError(400, 'Yolcu durumu geçersiz.');
+      case 'PATCH trips/:trip/passengers/:id': {
+        const status = await statusFrom(request, BOARDING_STATUSES, 'Yolcu durumu geçersiz.');
+        return driverJson(await updateDriverPassengerStatus(driver.id, tripId!, itemId!, status));
       }
-      return json(
-        await updateDriverPassengerStatus(
-          user.id,
-          path[1]!,
-          path[3]!,
-          body.status as 'pending' | 'boarded' | 'alighted' | 'no_show',
-        ),
-      );
+      case 'POST trips/:trip/location':
+        return driverJson(
+          await recordDriverLocation(driver.id, tripId!, await readJsonBody(request)),
+          201,
+        );
+      default:
+        throw new ServerError(404, 'Endpoint bulunamadı.');
     }
-
-    if (
-      request.method === 'POST' &&
-      path.length === 3 &&
-      path[0] === 'trips' &&
-      path[2] === 'location'
-    ) {
-      const body = (await request.json()) as Record<string, unknown>;
-      return json(await recordDriverLocation(user.id, path[1]!, validateLocation(body)), 201);
-    }
-
-    return json({ message: 'Endpoint bulunamadı.' }, 404);
   } catch (error) {
-    if (error instanceof DriverBackendError) {
-      return json({ message: error.message }, error.status);
-    }
-
-    console.error('Driver serverless API failed', error);
-    return json({ message: 'İşlem şu anda tamamlanamıyor.' }, 500);
+    return driverErrorResponse(error);
   }
 }
 

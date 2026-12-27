@@ -1,19 +1,15 @@
-import { seatService, ServerError } from '@ekspres/database';
+import { readJsonBody, seatService } from '@ekspres/database';
 import { NextRequest } from 'next/server';
 import { requirePassenger } from '@/lib/server-auth';
-import { seatErrorResponse } from '@/lib/server-seats';
+import { errorResponse, json } from '@/lib/server-response';
 
 export const runtime = 'nodejs';
 
 export async function POST(request: NextRequest) {
   try {
-    const text = await request.text();
-    if (Buffer.byteLength(text, 'utf8') > 16384) throw new ServerError(413, 'İstek çok büyük.');
     const principal = await requirePassenger(request);
-    return Response.json(await seatService.createHold(JSON.parse(text), principal.id), {
-      headers: { 'Cache-Control': 'no-store' },
-    });
+    return json(await seatService.createHold(await readJsonBody(request), principal.id));
   } catch (error) {
-    return seatErrorResponse(error);
+    return errorResponse(error, 'seat operation');
   }
 }

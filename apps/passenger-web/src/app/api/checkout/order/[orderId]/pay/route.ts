@@ -1,7 +1,7 @@
 import { checkoutService } from '@ekspres/database';
 import { NextRequest } from 'next/server';
 import { requirePassenger } from '@/lib/server-auth';
-import { checkoutErrorResponse } from '@/lib/server-checkout';
+import { errorResponse, json } from '@/lib/server-response';
 
 export const runtime = 'nodejs';
 
@@ -11,10 +11,8 @@ export async function POST(
 ) {
   try {
     const [principal, { orderId }] = await Promise.all([requirePassenger(request), context.params]);
-    return Response.json(await checkoutService.processPayment(orderId, principal.id), {
-      headers: { 'Cache-Control': 'no-store' },
-    });
+    return json(await checkoutService.processPayment(orderId, principal.id));
   } catch (error) {
-    return checkoutErrorResponse(error);
+    return errorResponse(error, 'checkout');
   }
 }

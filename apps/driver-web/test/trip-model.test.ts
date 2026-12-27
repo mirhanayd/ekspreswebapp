@@ -95,7 +95,6 @@ describe('trip mapping', () => {
       type: 'terminal',
       coordinates: { type: 'Point', coordinates: [longitude, 37.9] },
     },
-    passengers: [],
   });
   const trip = (patch: Partial<Trip>) =>
     ({

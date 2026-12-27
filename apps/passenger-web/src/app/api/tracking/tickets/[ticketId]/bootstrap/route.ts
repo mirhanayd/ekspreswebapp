@@ -1,7 +1,7 @@
 import { trackingService } from '@ekspres/database';
 import { NextRequest } from 'next/server';
 import { requirePassenger } from '@/lib/server-auth';
-import { trackingErrorResponse } from '@/lib/server-tracking';
+import { errorResponse, json } from '@/lib/server-response';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,10 +15,8 @@ export async function GET(
       requirePassenger(request),
       context.params,
     ]);
-    return Response.json(await trackingService.getBootstrap(ticketId, principal.id), {
-      headers: { 'Cache-Control': 'no-store' },
-    });
+    return json(await trackingService.getBootstrap(ticketId, principal.id));
   } catch (error) {
-    return trackingErrorResponse(error);
+    return errorResponse(error, 'tracking');
   }
 }

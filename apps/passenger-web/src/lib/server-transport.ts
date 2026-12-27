@@ -1,11 +1,4 @@
-import { ServerError, transportService, type TripSearch } from '@ekspres/database';
-
-export function transportErrorResponse(error: unknown) {
-  const status = error instanceof ServerError ? error.status : 500;
-  const message = error instanceof ServerError ? error.message : 'İşlem şu anda tamamlanamıyor.';
-  if (status === 500) console.error('Passenger transport query failed');
-  return Response.json({ message }, { status, headers: { 'Cache-Control': 'no-store' } });
-}
+import { transportService, type TripSearch } from '@ekspres/database';
 
 export function getLocations() {
   return transportService.getLocations();

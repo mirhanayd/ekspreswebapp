@@ -1,7 +1,7 @@
 import { seatService } from '@ekspres/database';
 import { NextRequest } from 'next/server';
 import { requirePassenger } from '@/lib/server-auth';
-import { seatErrorResponse } from '@/lib/server-seats';
+import { errorResponse, json } from '@/lib/server-response';
 
 export const runtime = 'nodejs';
 
@@ -11,10 +11,8 @@ export async function DELETE(
 ) {
   try {
     const [principal, { holdId }] = await Promise.all([requirePassenger(request), context.params]);
-    return Response.json(await seatService.releaseHold(holdId, principal.id), {
-      headers: { 'Cache-Control': 'no-store' },
-    });
+    return json(await seatService.releaseHold(holdId, principal.id));
   } catch (error) {
-    return seatErrorResponse(error);
+    return errorResponse(error, 'seat operation');
   }
 }

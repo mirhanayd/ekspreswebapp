@@ -29,7 +29,6 @@ export type Passenger = {
   firstName: string;
   lastName: string;
   phone: string | null;
-  email: string | null;
   boardingLocationId: string | null;
   alightingLocationId: string | null;
   boardingStatus: 'pending' | 'boarded' | 'alighted' | 'no_show';
@@ -41,7 +40,6 @@ export type Stop = {
   stopOrder: number;
   estimatedMinutesFromStart: number;
   location: { id: string; name: string; type: string; coordinates?: unknown };
-  passengers: Passenger[];
 };
 
 export type Trip = {
@@ -326,22 +324,17 @@ export function DriverProvider({
 
   const applyPassengerStatus = useCallback(
     (ticketId: string, status: Passenger['boardingStatus']) => {
-      setTrip((current) => {
-        if (!current) return current;
-        const patch = (passenger: Passenger) =>
-          passenger.ticketId === ticketId ? { ...passenger, boardingStatus: status } : passenger;
-        return {
-          ...current,
-          manifest: current.manifest.map(patch),
-          route: {
-            ...current.route,
-            stops: current.route.stops.map((stop) => ({
-              ...stop,
-              passengers: stop.passengers.map(patch),
-            })),
+      setTrip(
+        (current) =>
+          current && {
+            ...current,
+            manifest: current.manifest.map((passenger) =>
+              passenger.ticketId === ticketId
+                ? { ...passenger, boardingStatus: status }
+                : passenger,
+            ),
           },
-        };
-      });
+      );
     },
     [],
   );

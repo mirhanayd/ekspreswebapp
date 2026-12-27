@@ -1,8 +1,10 @@
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   adminService,
-  driverAdminService,
   authService,
+  clientAddress,
+  driverAdminService,
+  readJsonBody,
   ServerError,
   signAccessToken,
 } from '@ekspres/database';
@@ -32,8 +34,7 @@ export async function adminData(path: string) {
 }
 
 export function adminErrorResponse(error: unknown) {
-  const status =
-    error instanceof ServerError ? error.status : error instanceof SyntaxError ? 400 : 500;
+  const status = error instanceof ServerError ? error.status : 500;
   const message = error instanceof ServerError ? error.message : 'İşlem tamamlanamıyor.';
   if (status === 500) console.error('Admin serverless operation failed');
   const response = NextResponse.json(
@@ -48,9 +49,11 @@ export function adminErrorResponse(error: unknown) {
 
 export async function adminLogin(request: NextRequest) {
   try {
-    const text = await request.text();
-    if (Buffer.byteLength(text, 'utf8') > 16384) throw new ServerError(413, 'İstek çok büyük.');
-    const principal = await authService.login(JSON.parse(text), 'admin');
+    const principal = await authService.login(
+      await readJsonBody(request),
+      'admin',
+      clientAddress(request.headers),
+    );
     const response = NextResponse.json({ authenticated: true });
     response.cookies.set(ADMIN_ACCESS_TOKEN_COOKIE, signAccessToken(principal), {
       httpOnly: true,

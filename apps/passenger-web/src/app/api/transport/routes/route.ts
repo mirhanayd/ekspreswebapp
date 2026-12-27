@@ -1,14 +1,13 @@
-import { getRoutes, transportErrorResponse } from '@/lib/server-transport';
+import { errorResponse, json } from '@/lib/server-response';
+import { getRoutes } from '@/lib/server-transport';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    return Response.json(await getRoutes(), {
-      headers: { 'Cache-Control': 'no-store' },
-    });
+    return json(await getRoutes());
   } catch (error) {
-    return transportErrorResponse(error);
+    return errorResponse(error, 'transport query');
   }
 }
