@@ -23,8 +23,10 @@ export {
   transportService,
   createTransportService,
   validateTripSearch,
+  type RouteOption,
   type TripSearch,
 } from './server/transport-service.js';
+export { SELLABLE_TRIP_STATUSES } from './server/trip-sales.js';
 export { seatService, createSeatService, validateSeatHoldInput } from './server/seat-service.js';
 export {
   checkoutService,
@@ -36,6 +38,8 @@ export {
   ticketService,
   createTicketService,
   createTicketQrPayload,
+  ticketPhase,
+  type TicketPhase,
 } from './server/ticket-service.js';
 export {
   adminService,
@@ -52,6 +56,7 @@ export {
   createManagedRealtimeTokenRequest,
   publishManagedTrackingPosition,
   managedTrackingChannel,
+  type TrackingBootstrap,
   type TrackingPosition,
   type ManagedRealtimeTokenRequest,
 } from './server/tracking-service.js';

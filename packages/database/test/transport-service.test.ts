@@ -21,6 +21,9 @@ describe('transport query validation', () => {
     { date: '2026-02-30' },
     { originId: 'not-a-uuid' },
     { destinationId: 'not-a-uuid' },
+    { date: '2026-09-22', days: 0 },
+    { date: '2026-09-22', days: 1.5 },
+    { date: '2026-09-22', days: 400 },
   ])('rejects an invalid public filter: %j', (input) => {
     expect(() => validateTripSearch(input)).toThrow();
   });

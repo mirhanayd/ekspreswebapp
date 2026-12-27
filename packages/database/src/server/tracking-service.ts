@@ -92,12 +92,40 @@ export function createManagedRealtimeTokenRequest(
   };
 }
 
+/** Tracking belongs to a valid ticket while its trip runs; the code says which of the two ended. */
+function trackable<T extends { status: string; trip: { status: string } }>(ticket?: T): T {
+  if (!ticket) throw new ServerError(404, 'Bilet bulunamadı.');
+  if (ticket.status !== 'active' || ticket.trip.status === 'cancelled') {
+    throw new ServerError(409, 'Bilet aktif değil.', 'TICKET_INACTIVE');
+  }
+  if (ticket.trip.status === 'completed') {
+    throw new ServerError(409, 'Sefer tamamlandı.', 'TRIP_FINISHED');
+  }
+  if (!TRACKABLE_TRIP_STATUSES.has(ticket.trip.status)) {
+    throw new ServerError(409, 'Canlı takip bu sefer için aktif değil.', 'TRIP_NOT_STARTED');
+  }
+  return ticket;
+}
+
 export function createTrackingService(database: () => Database = serverDatabase) {
-  async function entitledTicket(ticketId: string, userId: string) {
-    uuid(ticketId, 'ticketId');
-    uuid(userId, 'userId');
+  const ownTicket = (ticketId: string, userId: string) =>
+    and(
+      eq(schema.tickets.id, uuid(ticketId, 'ticketId')),
+      eq(schema.tickets.userId, uuid(userId, 'userId')),
+    );
+
+  async function entitledTrip(ticketId: string, userId: string) {
     const ticket = await database().query.tickets.findFirst({
-      where: and(eq(schema.tickets.id, ticketId), eq(schema.tickets.userId, userId)),
+      where: ownTicket(ticketId, userId),
+      columns: { status: true, tripId: true },
+      with: { trip: { columns: { status: true } } },
+    });
+    return trackable(ticket);
+  }
+
+  async function entitledTicket(ticketId: string, userId: string) {
+    const ticket = await database().query.tickets.findFirst({
+      where: ownTicket(ticketId, userId),
       with: {
         tripSeat: true,
         order: { with: { alightingLocation: true } },
@@ -118,15 +146,57 @@ export function createTrackingService(database: () => Database = serverDatabase)
         },
       },
     });
-    if (!ticket) throw new ServerError(404, 'Bilet bulunamadı.');
-    if (ticket.status !== 'active') throw new ServerError(409, 'Bilet aktif değil.');
-    if (!TRACKABLE_TRIP_STATUSES.has(ticket.trip.status)) {
-      throw new ServerError(409, 'Canlı takip bu sefer için aktif değil.');
-    }
-    return ticket;
+    return trackable(ticket);
+  }
+
+  /** `ageSeconds` lets a phone with a wrong clock still tell how fresh the position is. */
+  async function latestPosition(
+    tripId: string,
+  ): Promise<(TrackingPosition & { ageSeconds: number }) | null> {
+    const { rows } = await database().execute<{
+      trip_id: string;
+      bus_id: string;
+      longitude: number;
+      latitude: number;
+      speed_kph: number;
+      heading_deg: number;
+      recorded_at: string;
+      sequence: number;
+      source: string;
+    }>(sql`
+      SELECT trip_id, bus_id,
+             ST_X(position)::float8 AS longitude,
+             ST_Y(position)::float8 AS latitude,
+             speed_kph, heading_deg, recorded_at, sequence, source
+      FROM tracking_positions
+      WHERE trip_id = ${tripId}
+      ORDER BY recorded_at DESC
+      LIMIT 1
+    `);
+    const latest = rows[0];
+    if (!latest) return null;
+    const recordedAt = utcDate(latest.recorded_at);
+    return {
+      tripId: latest.trip_id,
+      busId: latest.bus_id,
+      longitude: Number(latest.longitude),
+      latitude: Number(latest.latitude),
+      speedKph: Number(latest.speed_kph),
+      headingDeg: Number(latest.heading_deg),
+      recordedAt: recordedAt.toISOString(),
+      ageSeconds: Math.max(0, Math.round((Date.now() - recordedAt.getTime()) / 1000)),
+      sequence: latest.sequence,
+      source: latest.source,
+    };
   }
 
   return {
+    /** What an open map asks for again and again: the newest stored position, without the route. */
+    async getPosition(ticketId: string, userId: string) {
+      const ticket = await entitledTrip(ticketId, userId);
+      return { status: ticket.trip.status, latestPosition: await latestPosition(ticket.tripId) };
+    },
+
     async getBootstrap(ticketId: string, userId: string) {
       const ticket = await entitledTicket(ticketId, userId);
       const geometryResult = await database().execute<{ geometry: string | null }>(sql`
@@ -137,66 +207,37 @@ export function createTrackingService(database: () => Database = serverDatabase)
       const geometry = geometryResult.rows[0]?.geometry;
       if (!geometry) throw new ServerError(409, 'Takip rota geometrisi bulunamadı.');
 
-      const latestResult = await database().execute<{
-        trip_id: string;
-        bus_id: string;
-        longitude: number;
-        latitude: number;
-        speed_kph: number;
-        heading_deg: number;
-        recorded_at: string;
-        sequence: number;
-        source: string;
-      }>(sql`
-        SELECT trip_id, bus_id,
-               ST_X(position)::float8 AS longitude,
-               ST_Y(position)::float8 AS latitude,
-               speed_kph, heading_deg, recorded_at, sequence, source
-        FROM tracking_positions
-        WHERE trip_id = ${ticket.tripId}
-        ORDER BY recorded_at DESC
-        LIMIT 1
-      `);
-      const latest = latestResult.rows[0];
-      const latestPosition: TrackingPosition | null = latest
-        ? {
-            tripId: latest.trip_id,
-            busId: latest.bus_id,
-            longitude: Number(latest.longitude),
-            latitude: Number(latest.latitude),
-            speedKph: Number(latest.speed_kph),
-            headingDeg: Number(latest.heading_deg),
-            recordedAt: utcDate(latest.recorded_at).toISOString(),
-            sequence: latest.sequence,
-            source: latest.source,
-          }
-        : null;
-
-      const alightingLocation = ticket.order.alightingLocation ?? ticket.trip.route.destination;
-      const alightingStop = alightingLocation
-        ? {
-            name: alightingLocation.name,
-            coordinates: alightingLocation.coordinates,
-          }
-        : null;
+      const { departureTime, arrivalTime, route } = ticket.trip;
+      const alighting = ticket.order.alightingLocation ?? route.destination;
+      const plannedStop =
+        alighting.id === route.destinationId
+          ? undefined
+          : route.stops.find((stop) => stop.locationId === alighting.id);
 
       return {
         ticketId: ticket.id,
         seatNo: ticket.tripSeat.seatNo,
-        alighting: alightingStop,
+        alighting: {
+          name: alighting.name,
+          coordinates: alighting.coordinates,
+          plannedTime: (plannedStop
+            ? new Date(departureTime.getTime() + plannedStop.estimatedMinutesFromStart * 60_000)
+            : arrivalTime
+          ).toISOString(),
+        },
         trip: {
           id: ticket.trip.id,
-          departureTime: ticket.trip.departureTime.toISOString(),
-          arrivalTime: ticket.trip.arrivalTime.toISOString(),
+          departureTime: departureTime.toISOString(),
+          arrivalTime: arrivalTime.toISOString(),
           status: ticket.trip.status,
           bus: {
             plateNumber: ticket.trip.bus.plateNumber,
             model: ticket.trip.bus.model,
           },
           route: {
-            origin: { name: ticket.trip.route.origin.name },
-            destination: { name: ticket.trip.route.destination.name },
-            stops: ticket.trip.route.stops.map((stop) => ({
+            origin: { name: route.origin.name },
+            destination: { name: route.destination.name },
+            stops: route.stops.map((stop) => ({
               id: stop.id,
               stopOrder: stop.stopOrder,
               estimatedMinutesFromStart: stop.estimatedMinutesFromStart,
@@ -211,7 +252,7 @@ export function createTrackingService(database: () => Database = serverDatabase)
           type: 'LineString';
           coordinates: Array<[number, number]>;
         },
-        latestPosition,
+        latestPosition: await latestPosition(ticket.tripId),
         realtime: {
           channel: managedTrackingChannel(ticket.tripId),
           authUrl: `/api/tracking/tickets/${ticket.id}/token`,
@@ -220,7 +261,7 @@ export function createTrackingService(database: () => Database = serverDatabase)
     },
 
     async createRealtimeToken(ticketId: string, userId: string, apiKey = process.env.ABLY_API_KEY) {
-      const ticket = await entitledTicket(ticketId, userId);
+      const ticket = await entitledTrip(ticketId, userId);
       if (!apiKey) throw new ServerError(503, 'Canlı takip sağlayıcısı yapılandırılmamış.');
       return createManagedRealtimeTokenRequest(apiKey, { userId, tripId: ticket.tripId });
     },
@@ -228,3 +269,6 @@ export function createTrackingService(database: () => Database = serverDatabase)
 }
 
 export const trackingService = createTrackingService();
+
+/** Everything a tracking screen starts from; it reaches the browser as JSON. */
+export type TrackingBootstrap = Awaited<ReturnType<typeof trackingService.getBootstrap>>;

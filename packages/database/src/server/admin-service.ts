@@ -27,12 +27,11 @@ const PLAIN_LETTERS = 'CGIOSUAIUcgiosuaiu';
 
 /** Lets "yilmaz" find "Yılmaz": letters are compared without case and without Turkish marks. */
 function plainText(value: string) {
-  return value
-    .replace(/[^\x00-\x7f]/g, (letter) => {
-      const index = TURKISH_LETTERS.indexOf(letter);
-      return index < 0 ? letter : PLAIN_LETTERS[index]!;
-    })
-    .toLowerCase();
+  const plain = Array.from(value, (letter) => {
+    const index = TURKISH_LETTERS.indexOf(letter);
+    return index < 0 ? letter : PLAIN_LETTERS[index]!;
+  });
+  return plain.join('').toLowerCase();
 }
 
 const plainColumn = (value: SQLWrapper) =>

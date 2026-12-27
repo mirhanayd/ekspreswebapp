@@ -127,7 +127,7 @@ describe('message copy', () => {
     });
     expect(buildAlightingMessage({ ...base, threshold: 1, minutes: 1 })).toEqual({
       title: '1 km kaldı, inişe hazırlan',
-      body: 'Koltuk 28’te eşyanı unutma.',
+      body: 'Koltuk 28 · Eşyalarını unutma.',
       tag: 'alighting-t1-1km',
     });
   });

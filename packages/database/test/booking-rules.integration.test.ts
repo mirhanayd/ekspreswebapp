@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import * as schema from '../src/schema/index.js';
 import { createCheckoutService } from '../src/server/checkout-service.js';
+import { createNotificationService } from '../src/server/notification-service.js';
 import { createSeatService } from '../src/server/seat-service.js';
 import { createTicketService } from '../src/server/ticket-service.js';
+import { createTrackingService } from '../src/server/tracking-service.js';
 import { createTransportService } from '../src/server/transport-service.js';
 import {
   createBookingWorld,
@@ -141,7 +143,98 @@ describe('booking rules against PostgreSQL', () => {
     for (const tripId of [finished, delayed, missed]) await world.ticket(tripId, '1');
     const wallet = await createTicketService(() => client.db).getMyTickets(world.userId);
     expect(wallet.active.map((ticket) => ticket.tripId)).toEqual([delayed]);
-    expect(wallet.past.map((ticket) => ticket.tripId).sort()).toEqual([finished, missed].sort());
+    expect(wallet.past.map((ticket) => ticket.tripId)).toEqual([finished, missed]);
+  });
+
+  it('keeps the ticket of a late bus at hand and lists the next departure first', async () => {
+    const later = await world.trip({ departsInHours: 48 });
+    const late = await world.trip({ departsInHours: -0.5 });
+    const next = await world.trip({ departsInHours: 5 });
+    for (const tripId of [later, late, next]) await world.ticket(tripId, '1');
+    const wallet = await createTicketService(() => client.db).getMyTickets(world.userId);
+    expect(wallet.active.map((ticket) => ticket.tripId)).toEqual([late, next, later]);
+    expect(wallet.past).toEqual([]);
+  });
+
+  it('opens tracking while the trip runs and says why it is closed otherwise', async () => {
+    const tracking = createTrackingService(() => client.db);
+    const notifications = createNotificationService(() => client.db);
+    const position = async (options: Parameters<BookingWorld['trip']>[0]) => {
+      const ticket = await world.ticket(await world.trip(options), '1');
+      return { ticket, result: tracking.getPosition(ticket.id, world.userId) };
+    };
+    await expect((await position({ departsInHours: 3 })).result).rejects.toMatchObject({
+      code: 'TRIP_NOT_STARTED',
+    });
+    await expect((await position({ status: 'completed' })).result).rejects.toMatchObject({
+      code: 'TRIP_FINISHED',
+    });
+    expect(await notifications.hasTripUnderWay(world.userId)).toBe(false);
+
+    const { ticket, result } = await position({ departsInHours: -1, status: 'in_transit' });
+    await expect(result).resolves.toEqual({ status: 'in_transit', latestPosition: null });
+    expect(await notifications.hasTripUnderWay(world.userId)).toBe(true);
+    await expect(tracking.getPosition(ticket.id, world.otherUserId)).rejects.toMatchObject({
+      status: 404,
+    });
+
+    await client.db
+      .update(schema.tickets)
+      .set({ status: 'cancelled' })
+      .where(eq(schema.tickets.id, ticket.id));
+    await expect(tracking.getPosition(ticket.id, world.userId)).rejects.toMatchObject({
+      code: 'TICKET_INACTIVE',
+    });
+    expect(await notifications.hasTripUnderWay(world.userId)).toBe(false);
+  });
+
+  it('tells when the bus is due at the passenger’s own stop and how old its position is', async () => {
+    const departure = new Date(Date.now() - 30 * 60_000);
+    const tripId = await world.trip({ departure, status: 'in_transit' });
+    const halfway = await world.ticket(tripId, '1', { to: 2 });
+    const wholeWay = await world.ticket(tripId, '2');
+    await client.db.execute(sql`
+      UPDATE routes SET geometry = ST_GeomFromText('LINESTRING(41.94 37.93, 40.23 37.91)', 4326)
+      WHERE id = (SELECT route_id FROM trips WHERE id = ${tripId})
+    `);
+    await client.db.execute(sql`
+      INSERT INTO tracking_positions
+        (trip_id, bus_id, position, speed_kph, heading_deg, recorded_at, sequence, source)
+      SELECT id, bus_id, ST_SetSRID(ST_MakePoint(41.5, 37.92), 4326), 60, 270,
+             ${new Date(Date.now() - 40_000)}, 1, 'MOBILE_APP'
+      FROM trips WHERE id = ${tripId}
+    `);
+    const tracking = createTrackingService(() => client.db);
+    const due = async (ticketId: string) =>
+      (await tracking.getBootstrap(ticketId, world.userId)).alighting.plannedTime;
+    const after = (minutes: number) =>
+      new Date(departure.getTime() + minutes * 60_000).toISOString();
+    expect(await due(halfway.id)).toBe(after(45));
+    expect(await due(wholeWay.id)).toBe(after(90));
+
+    const { latestPosition } = await tracking.getPosition(halfway.id, world.userId);
+    expect(latestPosition).toMatchObject({ longitude: 41.5, speedKph: 60 });
+    expect(latestPosition!.ageSeconds).toBeGreaterThanOrEqual(39);
+    expect(latestPosition!.ageSeconds).toBeLessThan(60);
+  });
+
+  it('tells how long a hold still lasts, also when the seat is picked again', async () => {
+    const tripId = await world.trip();
+    const hold = await seats.createHold({ tripId, seatNo: '3' }, world.userId);
+    expect(hold.ttlSeconds).toBe(300);
+    await client.db
+      .update(schema.seatHolds)
+      .set({ expiresAt: new Date(Date.now() + 90_000) })
+      .where(eq(schema.seatHolds.id, hold.holdId));
+    const again = await seats.createHold({ tripId, seatNo: '3' }, world.userId);
+    expect(again.holdId).toBe(hold.holdId);
+    for (const ttl of [
+      again.ttlSeconds,
+      (await seats.getSeatMap(tripId, world.userId)).hold.ttlSeconds,
+    ]) {
+      expect(ttl).toBeGreaterThan(80);
+      expect(ttl).toBeLessThanOrEqual(90);
+    }
   });
 
   it('puts the seat back on sale when a payment arrives after the hold expired', async () => {

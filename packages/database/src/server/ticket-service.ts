@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import * as schema from '../schema/index.js';
 import { signJwtPayload } from './auth.js';
 import { serverDatabase } from './database.js';
@@ -12,6 +12,22 @@ function safeTicket<T extends { qrTokenHash?: string | null }>(ticket: T) {
   const { qrTokenHash: _qrTokenHash, ...safe } = ticket;
   void _qrTokenHash;
   return safe;
+}
+
+export type TicketPhase = 'upcoming' | 'live' | 'past' | 'cancelled';
+
+/**
+ * Where a ticket stands for its passenger. A bus that leaves late keeps its tickets usable: until
+ * the planned arrival, a trip that nobody has started yet is late and not over.
+ */
+export function ticketPhase(
+  ticket: { status: string; trip: { status: string; arrivalTime: Date } },
+  now = new Date(),
+): TicketPhase {
+  const { status, arrivalTime } = ticket.trip;
+  if (ticket.status === 'cancelled' || status === 'cancelled') return 'cancelled';
+  if (status === 'boarding' || status === 'in_transit') return 'live';
+  return status === 'completed' || arrivalTime <= now ? 'past' : 'upcoming';
 }
 
 export function createTicketQrPayload(ticket: { id: string; ticketNo: string; tripId: string }) {
@@ -38,12 +54,12 @@ const ticketRelations = {
 
 export function createTicketService(database: () => Database = serverDatabase) {
   return {
+    /** The passenger's wallet: the next departure first, trips that are over latest first. */
     async getMyTickets(userId: string) {
       uuid(userId, 'userId');
       const tickets = await database().query.tickets.findMany({
         where: eq(schema.tickets.userId, userId),
         with: ticketRelations,
-        orderBy: [desc(schema.tickets.issuedAt)],
       });
       type Ticket = Omit<(typeof tickets)[number], 'qrTokenHash'>;
       const groups: Record<'active' | 'past' | 'cancelled', Ticket[]> = {
@@ -52,14 +68,11 @@ export function createTicketService(database: () => Database = serverDatabase) {
         cancelled: [],
       };
       const now = new Date();
-      for (const ticket of tickets) {
-        const safe = safeTicket(ticket);
-        const { status, departureTime } = ticket.trip;
-        const underWay = status === 'boarding' || status === 'in_transit';
-        if (ticket.status === 'cancelled') groups.cancelled.push(safe);
-        else if (status === 'completed' || (departureTime < now && !underWay)) {
-          groups.past.push(safe);
-        } else groups.active.push(safe);
+      const departure = (ticket: Ticket) => ticket.trip.departureTime.getTime();
+      for (const ticket of tickets.map(safeTicket).sort((a, b) => departure(b) - departure(a))) {
+        const phase = ticketPhase(ticket, now);
+        if (phase === 'past' || phase === 'cancelled') groups[phase].push(ticket);
+        else groups.active.unshift(ticket);
       }
       return groups;
     },
@@ -76,15 +89,17 @@ export function createTicketService(database: () => Database = serverDatabase) {
       return safeTicket(ticket);
     },
 
+    /** A fresh code and where the ticket stands, so an open ticket notices that its trip moved on. */
     async getTicketQr(ticketId: string, userId: string) {
       uuid(ticketId, 'ticketId');
       uuid(userId, 'userId');
       const ticket = await database().query.tickets.findFirst({
         where: and(eq(schema.tickets.id, ticketId), eq(schema.tickets.userId, userId)),
+        with: { trip: { columns: { status: true, arrivalTime: true } } },
       });
       if (!ticket) throw new ServerError(404, 'Bilet bulunamadı.');
       if (ticket.status !== 'active') throw new ServerError(409, 'Bilet aktif değil.');
-      return createTicketQrPayload(ticket);
+      return { ...createTicketQrPayload(ticket), phase: ticketPhase(ticket) };
     },
   };
 }

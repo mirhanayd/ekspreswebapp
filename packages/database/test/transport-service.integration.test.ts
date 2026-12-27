@@ -97,6 +97,26 @@ describe('serverless transport queries against PostgreSQL', () => {
     expect(await service.getTrips({ date: '2035-01-14', originId, destinationId })).toEqual([]);
   });
 
+  it('reads several days at once, starting with the picked one', async () => {
+    const found = async (date: string, days: number) =>
+      (await service.getTrips({ date, days, originId, destinationId })).map((item) => item.trip.id);
+    expect(await found('2035-01-15', 2)).toEqual([tripId, otherTripId]);
+    expect(await found('2035-01-14', 2)).toEqual([tripId]);
+    expect(await found('2035-01-16', 14)).toEqual([otherTripId]);
+  });
+
+  it('names the ends of every line and the stops between them', async () => {
+    const options = await service.getRouteOptions();
+    expect(options.find((option) => option.id === routeId)).toEqual({
+      id: routeId,
+      originId,
+      origin: 'Integration Origin',
+      destinationId,
+      destination: 'Integration Destination',
+      via: [],
+    });
+  });
+
   it('returns the established trip-detail JSON contract with ordered stops', async () => {
     const trip = await service.getTripDetails(tripId);
     expect(trip.bus.plateNumber).toBe(`T${busId.slice(0, 7)}`);

@@ -107,7 +107,8 @@ export function buildAlightingMessage(input: {
   }
   return {
     title: '1 km kaldı, inişe hazırlan',
-    body: `Koltuk ${input.seatNo}’te eşyanı unutma.`,
+    // No suffix on the number: it would change with it (7’de, 4’te, 10’da).
+    body: `Koltuk ${input.seatNo} · Eşyalarını unutma.`,
     tag,
   };
 }

@@ -155,6 +155,20 @@ export function createNotificationService(database: () => Database = serverDatab
       });
     },
 
+    /** Alerts only happen on the road, so an open app asks for them often just while this is true. */
+    async hasTripUnderWay(userId: string): Promise<boolean> {
+      uuid(userId, 'userId');
+      const { rows } = await database().execute<{ under_way: boolean }>(sql`
+        SELECT EXISTS (
+          SELECT 1 FROM tickets t
+          JOIN trips tr ON tr.id = t.trip_id
+          WHERE t.user_id = ${userId} AND t.status = 'active'
+            AND tr.status IN ('boarding', 'in_transit')
+        ) AS under_way
+      `);
+      return rows[0]!.under_way;
+    },
+
     async acknowledge(userId: string, ids: unknown) {
       uuid(userId, 'userId');
       if (!Array.isArray(ids) || ids.length > 20) throw new ServerError(400, 'Geçersiz istek.');

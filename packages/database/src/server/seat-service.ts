@@ -20,12 +20,13 @@ export function validateSeatHoldInput(input: unknown) {
   return { tripId: uuid(value.tripId, 'tripId'), seatNo: value.seatNo.trim() };
 }
 
-function holdResponse(hold: { id: string; expiresAt: Date }, seatNo: string) {
+/** `ttlSeconds` is what is left right now, so a phone with a wrong clock still counts down right. */
+function holdResponse(hold: { id: string; expiresAt: Date }, seatNo: string, now: Date) {
   return {
     holdId: hold.id,
     seatNo,
     expiresAt: hold.expiresAt.toISOString(),
-    ttlSeconds: HOLD_TTL_SECONDS,
+    ttlSeconds: Math.max(0, Math.round((hold.expiresAt.getTime() - now.getTime()) / 1000)),
   };
 }
 
@@ -105,7 +106,7 @@ export function createSeatService(database: () => Database = serverDatabase) {
             bus: trip.bus,
             seatLayout: trip.bus.seatLayout,
             seats,
-            hold: held ? holdResponse(held, held.seatNo) : null,
+            hold: held ? holdResponse(held, held.seatNo, now) : null,
           }),
         );
       });
@@ -148,7 +149,7 @@ export function createSeatService(database: () => Database = serverDatabase) {
             gt(schema.seatHolds.expiresAt, now),
           ),
         });
-        if (active?.userId === userId) return holdResponse(active, seatNo);
+        if (active?.userId === userId) return holdResponse(active, seatNo, now);
         if (active || !['available', 'held'].includes(seat.status)) {
           throw new ServerError(409, `Koltuk ${seatNo} uygun değil.`, 'SEAT_TAKEN');
         }
@@ -179,7 +180,7 @@ export function createSeatService(database: () => Database = serverDatabase) {
           .update(schema.tripSeats)
           .set({ status: 'held', version: seat.version + 1 })
           .where(eq(schema.tripSeats.id, seat.id));
-        return holdResponse(hold, seatNo);
+        return holdResponse(hold, seatNo, now);
       });
     },
 
