@@ -23,9 +23,14 @@ describe('auth input validation', () => {
   ])('rejects malformed login: %j', (body) => {
     expect(() => validateAuthInput(body)).toThrow();
   });
-  it('preserves legacy case-sensitive email identities', () => {
-    expect(validateAuthInput({ email: 'Existing@Example.test', password: 'x' }).email).toBe(
+  it('keeps the letter case of a login e-mail, so older accounts can still be told apart', () => {
+    expect(validateAuthInput({ email: ' Existing@Example.test ', password: 'x' }).email).toBe(
       'Existing@Example.test',
+    );
+  });
+  it('registers e-mails in one letter case', () => {
+    expect(validateAuthInput({ ...registration, email: 'New@Example.test' }, true).email).toBe(
+      'new@example.test',
     );
   });
   it.each([

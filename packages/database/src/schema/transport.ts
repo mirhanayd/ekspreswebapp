@@ -4,6 +4,7 @@ import {
   timestamp,
   uuid,
   doublePrecision,
+  index,
   integer,
   jsonb,
   uniqueIndex,
@@ -61,17 +62,23 @@ export const routes = pgTable('routes', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
-export const routeStops = pgTable('route_stops', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  routeId: uuid('route_id')
-    .references(() => routes.id)
-    .notNull(),
-  locationId: uuid('location_id')
-    .references(() => locations.id)
-    .notNull(),
-  stopOrder: integer('stop_order').notNull(),
-  estimatedMinutesFromStart: integer('estimated_minutes_from_start').notNull(),
-});
+export const routeStops = pgTable(
+  'route_stops',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    routeId: uuid('route_id')
+      .references(() => routes.id)
+      .notNull(),
+    locationId: uuid('location_id')
+      .references(() => locations.id)
+      .notNull(),
+    stopOrder: integer('stop_order').notNull(),
+    estimatedMinutesFromStart: integer('estimated_minutes_from_start').notNull(),
+  },
+  (table) => ({
+    byRouteOrder: index('route_stops_route_order_idx').on(table.routeId, table.stopOrder),
+  }),
+);
 
 export const buses = pgTable('buses', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -84,20 +91,27 @@ export const buses = pgTable('buses', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
-export const trips = pgTable('trips', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  routeId: uuid('route_id')
-    .references(() => routes.id)
-    .notNull(),
-  busId: uuid('bus_id')
-    .references(() => buses.id)
-    .notNull(),
-  departureTime: timestamp('departure_time').notNull(),
-  arrivalTime: timestamp('arrival_time').notNull(),
-  status: text('status').notNull().default('scheduled'), // scheduled, boarding, in_transit, completed, cancelled
-  basePrice: doublePrecision('base_price').notNull(),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const trips = pgTable(
+  'trips',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    routeId: uuid('route_id')
+      .references(() => routes.id)
+      .notNull(),
+    busId: uuid('bus_id')
+      .references(() => buses.id)
+      .notNull(),
+    departureTime: timestamp('departure_time').notNull(),
+    arrivalTime: timestamp('arrival_time').notNull(),
+    status: text('status').notNull().default('scheduled'), // scheduled, boarding, in_transit, completed, cancelled
+    basePrice: doublePrecision('base_price').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => ({
+    byDeparture: index('trips_departure_idx').on(table.departureTime),
+    byBusDeparture: index('trips_bus_departure_idx').on(table.busId, table.departureTime),
+  }),
+);
 
 export const locationsRelations = relations(locations, ({ many }) => ({
   routesAsOrigin: many(routes, { relationName: 'originLocation' }),
@@ -193,6 +207,9 @@ export const seatHolds = pgTable(
   (table) => ({
     oneActiveHoldPerSeat: uniqueIndex('seat_holds_one_active_per_seat_idx')
       .on(table.tripSeatId)
+      .where(sql`${table.status} = 'active'`),
+    activeByUser: index('seat_holds_user_active_idx')
+      .on(table.userId)
       .where(sql`${table.status} = 'active'`),
   }),
 );

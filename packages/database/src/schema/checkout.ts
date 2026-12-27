@@ -1,35 +1,41 @@
-import { pgTable, text, timestamp, uuid, integer, uniqueIndex } from 'drizzle-orm/pg-core';
+import { index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { users } from './users';
 import { locations, trips, tripSeats } from './transport';
 
 // ── Orders ──────────────────────────────────────────────────────
 
-export const orders = pgTable('orders', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  orderNo: text('order_no').notNull().unique(),
-  userId: uuid('user_id')
-    .references(() => users.id)
-    .notNull(),
-  tripId: uuid('trip_id')
-    .references(() => trips.id)
-    .notNull(),
-  tripSeatId: uuid('trip_seat_id')
-    .references(() => tripSeats.id)
-    .notNull(),
-  boardingLocationId: uuid('boarding_location_id').references(() => locations.id),
-  alightingLocationId: uuid('alighting_location_id').references(() => locations.id),
-  status: text('status').notNull().default('pending'), // pending, paid, cancelled, expired
-  totalMinor: integer('total_minor').notNull(), // price in kuruş
-  currency: text('currency').notNull().default('TRY'),
-  idempotencyKey: text('idempotency_key').unique(),
-  passengerFirstName: text('passenger_first_name').notNull(),
-  passengerLastName: text('passenger_last_name').notNull(),
-  passengerPhone: text('passenger_phone'),
-  passengerEmail: text('passenger_email'),
-  expiresAt: timestamp('expires_at').notNull(),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const orders = pgTable(
+  'orders',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    orderNo: text('order_no').notNull().unique(),
+    userId: uuid('user_id')
+      .references(() => users.id)
+      .notNull(),
+    tripId: uuid('trip_id')
+      .references(() => trips.id)
+      .notNull(),
+    tripSeatId: uuid('trip_seat_id')
+      .references(() => tripSeats.id)
+      .notNull(),
+    boardingLocationId: uuid('boarding_location_id').references(() => locations.id),
+    alightingLocationId: uuid('alighting_location_id').references(() => locations.id),
+    status: text('status').notNull().default('pending'), // pending, paid, cancelled, expired
+    totalMinor: integer('total_minor').notNull(), // price in kuruş
+    currency: text('currency').notNull().default('TRY'),
+    idempotencyKey: text('idempotency_key').unique(),
+    passengerFirstName: text('passenger_first_name').notNull(),
+    passengerLastName: text('passenger_last_name').notNull(),
+    passengerPhone: text('passenger_phone'),
+    passengerEmail: text('passenger_email'),
+    expiresAt: timestamp('expires_at').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => ({
+    byTrip: index('orders_trip_idx').on(table.tripId),
+  }),
+);
 
 export const ordersRelations = relations(orders, ({ one, many }) => ({
   user: one(users, {
@@ -78,6 +84,7 @@ export const payments = pgTable(
   },
   (table) => ({
     orderPaymentUnique: uniqueIndex('payments_order_unique_idx').on(table.orderId),
+    byPaidAt: index('payments_paid_at_idx').on(table.paidAt),
   }),
 );
 
@@ -118,6 +125,8 @@ export const tickets = pgTable(
   },
   (table) => ({
     orderTicketUnique: uniqueIndex('order_ticket_unique_idx').on(table.orderId),
+    byUser: index('tickets_user_idx').on(table.userId),
+    byTrip: index('tickets_trip_idx').on(table.tripId),
   }),
 );
 

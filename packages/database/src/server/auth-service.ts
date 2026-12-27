@@ -1,13 +1,19 @@
+import { randomUUID } from 'node:crypto';
 import * as bcrypt from 'bcryptjs';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { users } from '../schema/users.js';
 import { serverDatabase } from './database.js';
 import { ServerError } from './errors.js';
 import { verifyAccessToken, type UserRole } from './auth.js';
+import { createLoginThrottle } from './login-throttle.js';
 
 type Database = ReturnType<typeof serverDatabase>;
 type LoginInput = { email: string; password: string };
 type RegistrationInput = LoginInput & { firstName: string; lastName: string };
+
+/** bcrypt ignores everything after 72 bytes, so a longer password would promise too much. */
+const MAX_PASSWORD_BYTES = 72;
+const MIN_PASSWORD_LENGTH: Record<UserRole, number> = { passenger: 8, driver: 12, admin: 12 };
 
 export function validateAuthInput(body: unknown, registration: true): RegistrationInput;
 export function validateAuthInput(body: unknown, registration?: false): LoginInput;
@@ -19,19 +25,22 @@ export function validateAuthInput(
     throw new ServerError(400, 'Giriş bilgileri geçersiz.');
   }
   const value = body as Record<string, unknown>;
+  const email = typeof value.email === 'string' ? value.email.trim() : '';
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new ServerError(400, 'Geçerli bir e-posta adresi gerekli.');
+  }
   if (
-    typeof value.email !== 'string' ||
-    value.email.length > 254 ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.email) ||
     typeof value.password !== 'string' ||
-    value.password.length < (registration ? 8 : 1) ||
-    value.password.length > 4096 ||
-    (registration && Buffer.byteLength(value.password, 'utf8') > 72)
+    !value.password.length ||
+    value.password.length > 4096
   ) {
     throw new ServerError(400, 'E-posta veya şifre geçersiz.');
   }
-  const input = { email: value.email, password: value.password };
+  const input = { email, password: value.password };
   if (!registration) return input;
+  if (!acceptablePassword(input.password, 'passenger')) {
+    throw new ServerError(400, passwordRule('passenger'));
+  }
   if (
     typeof value.firstName !== 'string' ||
     value.firstName.trim().length < 2 ||
@@ -42,7 +51,31 @@ export function validateAuthInput(
   ) {
     throw new ServerError(400, 'Ad ve soyad geçersiz.');
   }
-  return { ...input, firstName: value.firstName.trim(), lastName: value.lastName.trim() };
+  return {
+    ...input,
+    email: email.toLowerCase(),
+    firstName: value.firstName.trim(),
+    lastName: value.lastName.trim(),
+  };
+}
+
+function acceptablePassword(value: unknown, role: UserRole): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length >= MIN_PASSWORD_LENGTH[role] &&
+    Buffer.byteLength(value, 'utf8') <= MAX_PASSWORD_BYTES
+  );
+}
+
+function passwordRule(role: UserRole) {
+  return `Şifre en az ${MIN_PASSWORD_LENGTH[role]}, en çok ${MAX_PASSWORD_BYTES} karakter olmalı.`;
+}
+
+let unknownUserHash: Promise<string> | undefined;
+/** Checked when no account matches, so the answer takes as long as for a wrong password. */
+function hashForNobody() {
+  unknownUserHash ??= bcrypt.hash(randomUUID(), 10);
+  return unknownUserHash;
 }
 
 const publicColumns = {
@@ -52,6 +85,7 @@ const publicColumns = {
   lastName: users.lastName,
   role: users.role,
   isActive: users.isActive,
+  mustChangePassword: users.mustChangePassword,
   sessionsValidAfter: users.sessionsValidAfter,
   sessionVersion: users.sessionVersion,
   createdAt: users.createdAt,
@@ -60,14 +94,34 @@ const publicColumns = {
 
 /** Injectable DB keeps these services usable from Node handlers and isolated integration tests. */
 export function createAuthService(database: () => Database = serverDatabase) {
+  const throttle = createLoginThrottle(database);
+
+  /**
+   * Letter case does not matter, except between older accounts that differ in nothing else: those
+   * need the exact spelling.
+   */
+  async function findByEmail(email: string) {
+    const matches = await database()
+      .select()
+      .from(users)
+      .where(sql`lower(${users.email}) = lower(${email})`);
+    return (
+      matches.find((user) => user.email === email) ??
+      (matches.length === 1 ? matches[0] : undefined)
+    );
+  }
+
   return {
-    async login(body: unknown, requiredRole?: UserRole) {
+    async login(body: unknown, requiredRole?: UserRole, clientIp?: string | null) {
       const input = validateAuthInput(body);
-      // Preserve existing case-sensitive registration/login identities during migration.
-      const user = await database().query.users.findFirst({ where: eq(users.email, input.email) });
-      if (!user || !(await bcrypt.compare(input.password, user.passwordHash))) {
-        throw new ServerError(401, 'Giriş bilgileri doğrulanamadı.');
-      }
+      const attempt = await throttle.attempt(input.email, clientIp);
+      const user = await findByEmail(input.email);
+      const matches = await bcrypt.compare(
+        input.password,
+        user?.passwordHash ?? (await hashForNobody()),
+      );
+      if (!user || !matches) throw new ServerError(401, 'Giriş bilgileri doğrulanamadı.');
+      await attempt.succeeded();
       if (!user.isActive) throw new ServerError(403, 'Bu hesap devre dışı.');
       if (requiredRole && user.role !== requiredRole) {
         throw new ServerError(403, 'Bu hesap uygulamaya yetkili değil.');
@@ -82,8 +136,15 @@ export function createAuthService(database: () => Database = serverDatabase) {
 
     async register(body: unknown) {
       const input = validateAuthInput(body, true);
+      // Older accounts may hold the same address in another letter case.
+      const [taken] = await database()
+        .select({ id: users.id })
+        .from(users)
+        .where(sql`lower(${users.email}) = ${input.email}`)
+        .limit(1);
+      if (taken) throw new ServerError(409, 'Bu e-posta zaten kullanımda.');
       const passwordHash = await bcrypt.hash(input.password, 10);
-      // The unique email constraint, not a check-then-insert, arbitrates concurrent requests.
+      // The unique email constraint, not the check above, arbitrates concurrent requests.
       const [user] = await database()
         .insert(users)
         .values({
@@ -97,6 +158,44 @@ export function createAuthService(database: () => Database = serverDatabase) {
         .returning(publicColumns);
       if (!user) throw new ServerError(409, 'Bu e-posta zaten kullanımda.');
       return user;
+    },
+
+    /** Replaces the password and ends every other session; sign a new token from the result. */
+    async changePassword(userId: string, body: unknown) {
+      const { currentPassword, newPassword } = (body ?? {}) as Record<string, unknown>;
+      const user = await database().query.users.findFirst({ where: eq(users.id, userId) });
+      if (!user?.isActive) throw new ServerError(401, 'Oturum açmanız gerekiyor.');
+      if (
+        typeof currentPassword !== 'string' ||
+        !(await bcrypt.compare(currentPassword, user.passwordHash))
+      ) {
+        throw new ServerError(400, 'Mevcut şifre yanlış.');
+      }
+      if (!acceptablePassword(newPassword, user.role)) {
+        throw new ServerError(400, passwordRule(user.role));
+      }
+      if (newPassword === currentPassword) {
+        throw new ServerError(400, 'Yeni şifre mevcut şifreden farklı olmalı.');
+      }
+      const [updated] = await database()
+        .update(users)
+        .set({
+          passwordHash: await bcrypt.hash(newPassword, 12),
+          mustChangePassword: false,
+          sessionVersion: sql`${users.sessionVersion} + 1`,
+          updatedAt: new Date(),
+        })
+        // Matching the old hash refuses a change that raced an administrator's reset.
+        .where(and(eq(users.id, user.id), eq(users.passwordHash, user.passwordHash)))
+        .returning({
+          id: users.id,
+          email: users.email,
+          role: users.role,
+          sessionVersion: users.sessionVersion,
+        });
+      if (!updated)
+        throw new ServerError(409, 'Şifre bu sırada değiştirildi. Yeniden giriş gerekli.');
+      return updated;
     },
 
     async session(token: string | undefined) {
