@@ -3,61 +3,62 @@ import {
   Activity,
   ArrowRight,
   BusFront,
+  Clock,
+  Flag,
   Gauge,
+  type LucideIcon,
   ReceiptText,
   WifiOff,
   Ticket,
-  TriangleAlert,
   UserX,
   Users,
 } from 'lucide-react';
+import { AutoRefresh } from '@/components/AutoRefresh';
+import { SalesChart } from '@/components/SalesChart';
+import { TRIP_COLUMNS, TripCells, TripHeadings } from '@/components/TripCells';
 import {
-  Avatar,
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
   EmptyRow,
-  OccupancyBar,
   PageHeader,
   StatusChip,
   Table,
   TableBody,
   TableCell,
-  TableHead,
   TableHeader,
   TableRow,
 } from '@/components/ui';
-import type { DriverRecord } from '@/app/operations/trips/DriverManagement';
 import type {
   AdminOverview,
   AdminReports,
   AdminTransport,
-  AdminTrip,
+  DriverRecord,
   FleetTrip,
 } from '@/lib/admin-types';
 import { adminApiJson, adminApiJsonOptional } from '@/lib/server-api';
+import { type Attention, attentionList, isLateToStart } from '@/lib/trip-board';
 import {
-  dayKey,
   formatClock,
+  formatDateTime,
   formatDay,
+  formatDayTime,
+  formatDuration,
+  formatLongDay,
   formatMoney,
-  initials,
-  isClosedTrip,
+  isOpenTrip,
+  isRunningTrip,
   isSameOperationsDay,
-  OPERATIONS_TIME_ZONE,
   statusMeta,
-  tripCode,
   tripStatusBar,
   tripStatusOrder,
 } from '@/lib/trip-status';
 
-/** A vehicle silent for this long while on a trip needs an operator's attention. */
-const SIGNAL_ALERT_SECONDS = 180;
-const CHART_DAYS = 14;
-/** The reports API returns at most this many sales days (see admin-service `getReports`). */
-const REPORT_SALES_DAYS = 7;
+export const metadata = { title: 'Genel bakış' };
+
+const ATTENTION_ROWS = 6;
 
 export default async function DashboardPage() {
   const metrics = await adminApiJson<AdminOverview>('/admin/overview');
@@ -85,58 +86,47 @@ export default async function DashboardPage() {
     : (reports?.occupancy.percent ?? 0);
 
   const sales = reports?.dailySales ?? [];
-  const todayKey = dayKey(now);
-  const todayRevenue = sales.find((day) => day.date === todayKey)?.revenueMinor ?? 0;
+  const todayRevenue = sales[0]?.revenueMinor ?? 0;
 
   const upcoming = trips
-    .filter((trip) => !isClosedTrip(trip.status) && trip.status !== 'in_transit')
-    .filter((trip) => new Date(trip.arrivalTime).getTime() >= now.getTime())
+    .filter((trip) => isOpenTrip(trip.status) && new Date(trip.arrivalTime) >= now)
     .sort((a, b) => a.departureTime.localeCompare(b.departureTime))
     .slice(0, 6);
-
-  const unassigned = trips.filter(
-    (trip) =>
-      !trip.driverId &&
-      !isClosedTrip(trip.status) &&
-      new Date(trip.arrivalTime).getTime() >= now.getTime(),
-  );
-  const silent = fleet.filter(
-    (trip) => trip.ageSeconds === null || trip.ageSeconds >= SIGNAL_ALERT_SECONDS,
-  );
-  const moving = fleet.filter((trip) => trip.status === 'in_transit' || trip.status === 'boarding');
+  const attention = attentionList(trips, fleet, drivers, now);
+  const moving = fleet.filter((trip) => isRunningTrip(trip.status));
 
   return (
     <div className="space-y-5">
+      <AutoRefresh seconds={60} />
       <PageHeader
         eyebrow="Genel bakış"
         title="Operasyon özeti"
-        description={new Date(metrics.generatedAt).toLocaleDateString('tr-TR', {
-          weekday: 'long',
-          day: 'numeric',
-          month: 'long',
-          timeZone: OPERATIONS_TIME_ZONE,
-        })}
+        description={formatLongDay(metrics.generatedAt)}
         actions={
-          <span className="chip-status chip-live h-8 px-3">
+          <span
+            className={`chip-status h-8 px-3 ${metrics.liveVehicles ? 'chip-live' : 'chip-neutral'}`}
+          >
             <Activity className="h-3.5 w-3.5" aria-hidden />
             {metrics.liveVehicles} canlı araç
           </span>
         }
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Kpi icon={BusFront} label="Bugünkü seferler" value={todayTrips.length.toString()}>
           <StatusDistribution items={statusCounts} />
         </Kpi>
         <Kpi icon={Ticket} label="Satılan bilet" value={metrics.ticketsToday.toString()}>
-          <p className="text-sm text-adm-muted">Bugün kesilen · {metrics.paidOrders} sipariş</p>
+          <p className="text-sm text-adm-muted">Bugün · toplam {metrics.paidOrders} satış</p>
         </Kpi>
-        <Kpi icon={Users} label="Ortalama doluluk" value={`%${occupancy}`}>
+        <Kpi icon={Users} label="Doluluk" value={`%${occupancy}`}>
           <span className="ops-meter" aria-hidden>
             <span className="ops-meter-fill" style={{ width: `${Math.min(100, occupancy)}%` }} />
           </span>
           <p className="mt-2 text-sm text-adm-muted">
-            {todaySeats ? `${todaySold}/${todaySeats} koltuk bugün` : 'Tüm seferler'}
+            {todaySeats
+              ? `Bugün ${todaySold}/${todaySeats} koltuk`
+              : 'Bugün sefer yok; tüm seferler'}
           </p>
         </Kpi>
         <Kpi icon={ReceiptText} label="Bilet geliri" value={formatMoney(todayRevenue)}>
@@ -161,49 +151,35 @@ export default async function DashboardPage() {
             </div>
           </CardHeader>
           <CardContent>
-            <SalesChart sales={sales} todayKey={todayKey} />
+            {reports ? (
+              <SalesChart sales={sales} />
+            ) : (
+              <p className="py-16 text-center text-sm text-adm-muted">
+                Satış verisi şu anda alınamadı.
+              </p>
+            )}
           </CardContent>
         </Card>
 
         <Card className="scroll-mt-24" id="dikkat">
           <CardHeader>
             <CardTitle>Dikkat gerektirenler</CardTitle>
-            <CardDescription>Şoförsüz seferler ve sinyali kesilen araçlar</CardDescription>
+            <CardDescription>Geciken, şoförsüz ve sinyali kesilen seferler</CardDescription>
           </CardHeader>
           <CardContent className="space-y-2">
-            {unassigned.slice(0, 4).map((trip) => (
-              <Attention
-                key={trip.id}
-                icon={UserX}
-                title={`${trip.originName} → ${trip.destinationName}`}
-                detail={`${formatDay(trip.departureTime)} ${formatClock(trip.departureTime)} · şoför atanmadı`}
-                href={`/operations/trips?trip=${trip.id}`}
-                action="Şoför ata"
-              />
+            {attention.slice(0, ATTENTION_ROWS).map((item) => (
+              <AttentionRow key={`${item.kind}:${item.tripId}`} item={item} />
             ))}
-            {silent.slice(0, 4).map((trip) => (
-              <Attention
-                key={trip.tripId}
-                icon={WifiOff}
-                title={trip.plateNumber}
-                mono
-                detail={
-                  trip.ageSeconds === null
-                    ? 'Hiç konum alınmadı'
-                    : `${Math.floor(trip.ageSeconds / 60)} dk sinyal yok`
-                }
-                href={`/operations/fleet?trip=${trip.tripId}`}
-                action="Haritada aç"
-              />
-            ))}
-            {unassigned.length + silent.length > 8 ? (
-              <p className="text-sm text-adm-muted">
-                +{unassigned.length + silent.length - 8} kayıt daha
-              </p>
+            {attention.length > ATTENTION_ROWS ? (
+              <Link href="/operations/trips" className="ops-link inline-block text-sm">
+                {attention.length - ATTENTION_ROWS} kayıt daha
+              </Link>
             ) : null}
-            {!unassigned.length && !silent.length ? (
+            {!attention.length ? (
               <p className="py-8 text-center text-sm text-adm-muted">
-                Şu an dikkat gerektiren bir durum yok.
+                {transport
+                  ? 'Şu an dikkat gerektiren bir durum yok.'
+                  : 'Sefer verisi şu anda alınamadı.'}
               </p>
             ) : null}
           </CardContent>
@@ -281,32 +257,42 @@ export default async function DashboardPage() {
         <CardContent className="p-0 sm:p-0">
           <Table>
             <TableHeader>
-              <TableRow>
-                <TableHead>Kalkış</TableHead>
-                <TableHead>Güzergâh</TableHead>
-                <TableHead>Araç</TableHead>
-                <TableHead>Şoför</TableHead>
-                <TableHead>Doluluk</TableHead>
-                <TableHead>Durum</TableHead>
-              </TableRow>
+              <TripHeadings first="Kalkış" />
             </TableHeader>
             <TableBody>
               {upcoming.map((trip) => (
-                <UpcomingRow
-                  key={trip.id}
-                  trip={trip}
-                  driver={driverById.get(trip.driverId ?? '')}
-                />
+                <TableRow key={trip.id}>
+                  <TableCell className="whitespace-nowrap">
+                    <Link
+                      href={`/operations/trips?trip=${trip.id}`}
+                      className="group block min-h-11"
+                      aria-label={`${formatDayTime(trip.departureTime)} ${trip.originName} → ${trip.destinationName} seferini aç`}
+                    >
+                      <span className="block font-medium group-hover:underline">
+                        {formatClock(trip.departureTime)}
+                      </span>
+                      <span className="block text-xs text-adm-muted">
+                        {formatDay(trip.departureTime)}
+                      </span>
+                    </Link>
+                  </TableCell>
+                  <TripCells
+                    trip={trip}
+                    driver={driverById.get(trip.driverId ?? '')}
+                    late={isLateToStart(trip, now)}
+                  />
+                </TableRow>
               ))}
-              {!upcoming.length ? <EmptyRow colSpan={6}>Yaklaşan sefer yok.</EmptyRow> : null}
+              {!upcoming.length ? (
+                <EmptyRow colSpan={TRIP_COLUMNS}>Yaklaşan sefer yok.</EmptyRow>
+              ) : null}
             </TableBody>
           </Table>
         </CardContent>
       </Card>
 
       <p className="text-xs text-adm-muted">
-        Son güncelleme{' '}
-        {new Date(metrics.generatedAt).toLocaleString('tr-TR', { timeZone: OPERATIONS_TIME_ZONE })}
+        Son güncelleme {formatDateTime(metrics.generatedAt)} · sayfa her dakika yenilenir
       </p>
     </div>
   );
@@ -369,163 +355,65 @@ function StatusDistribution({ items }: { items: Array<{ status: string; value: n
   );
 }
 
-function SalesChart({ sales, todayKey }: { sales: AdminReports['dailySales']; todayKey: string }) {
-  const byDay = new Map(sales.map((day) => [day.date, day]));
-  // The API caps the series at REPORT_SALES_DAYS sales days; older days are unknown, not zero.
-  const oldestKnown =
-    sales.length >= REPORT_SALES_DAYS
-      ? sales.reduce((min, day) => (day.date < min ? day.date : min), sales[0]!.date)
-      : null;
-  const today = new Date(`${todayKey}T12:00:00Z`);
-  const days = Array.from({ length: CHART_DAYS }, (_, index) => {
-    const date = new Date(today);
-    date.setUTCDate(today.getUTCDate() - (CHART_DAYS - 1 - index));
-    const key = date.toISOString().slice(0, 10);
-    const row = byDay.get(key);
-    const known = Boolean(row) || !oldestKnown || key >= oldestKnown;
-    return {
-      key,
-      label: date.getUTCDate().toString(),
-      long: date.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', timeZone: 'UTC' }),
-      revenueMinor: row?.revenueMinor ?? 0,
-      tickets: row?.tickets ?? 0,
-      known,
-    };
-  });
-  const peak = Math.max(1, ...days.map((day) => day.revenueMinor));
-  const hasUnknown = days.some((day) => !day.known);
+const ATTENTION: Record<
+  Attention['kind'],
+  {
+    icon: LucideIcon;
+    action: string;
+    // eslint-disable-next-line no-unused-vars
+    detail: (minutes: number | null) => string;
+  }
+> = {
+  late: {
+    icon: Clock,
+    action: 'Sefere git',
+    detail: (minutes) => `kalkış ${formatDuration(minutes ?? 0)} geçti, sefer başlatılmadı`,
+  },
+  silent: {
+    icon: WifiOff,
+    action: 'Haritada aç',
+    detail: (minutes) =>
+      minutes === null ? 'yolda, hiç konum alınmadı' : `${formatDuration(minutes)} konum gelmiyor`,
+  },
+  unfinished: {
+    icon: Flag,
+    action: 'Sefere git',
+    detail: (minutes) => `varış ${formatDuration(minutes ?? 0)} geçti, sefer bitirilmedi`,
+  },
+  inactive: {
+    icon: UserX,
+    action: 'Şoför ata',
+    detail: () => 'atanan şoförün hesabı pasif',
+  },
+  unassigned: { icon: UserX, action: 'Şoför ata', detail: () => 'şoför atanmadı' },
+};
 
-  return (
-    <figure>
-      <ul className="flex h-48 items-end gap-0.5 sm:gap-1.5" aria-hidden>
-        {days.map((day) => {
-          const isToday = day.key === todayKey;
-          const height = day.known ? Math.max(2, Math.round((day.revenueMinor / peak) * 100)) : 100;
-          return (
-            <li key={day.key} className="group relative flex h-full min-w-0 flex-1 flex-col">
-              <span className="relative flex-1">
-                <span
-                  className={`absolute inset-x-0 bottom-0 rounded-t ${
-                    day.known
-                      ? isToday
-                        ? 'bg-adm-brand'
-                        : 'bg-adm-bar group-hover:bg-ink-400'
-                      : 'border border-dashed border-adm-line bg-transparent'
-                  }`}
-                  style={{ height: `${height}%` }}
-                />
-                <span className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1 hidden -translate-x-1/2 whitespace-nowrap rounded-btn bg-adm-text px-2 py-1 text-xs text-white group-hover:block">
-                  {day.long} ·{' '}
-                  {day.known
-                    ? `${formatMoney(day.revenueMinor)} · ${day.tickets} bilet`
-                    : 'veri yok'}
-                </span>
-              </span>
-              <span
-                className={`mt-1.5 text-center text-xs ${isToday ? 'font-semibold text-adm-sel-text' : 'text-adm-muted'}`}
-              >
-                {day.label}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-      <table className="sr-only">
-        <caption>Son 14 gün günlük satış</caption>
-        <thead>
-          <tr>
-            <th scope="col">Gün</th>
-            <th scope="col">Gelir</th>
-            <th scope="col">Bilet</th>
-          </tr>
-        </thead>
-        <tbody>
-          {days.map((day) => (
-            <tr key={day.key}>
-              <td>{day.long}</td>
-              <td>{day.known ? formatMoney(day.revenueMinor) : 'veri yok'}</td>
-              <td>{day.known ? day.tickets : '—'}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {hasUnknown ? (
-        <figcaption className="mt-3 text-xs text-adm-muted">
-          Kesikli çubuklar: rapor servisi yalnızca son {REPORT_SALES_DAYS} satış gününü döndürüyor.
-        </figcaption>
-      ) : null}
-    </figure>
-  );
-}
-
-function Attention({
-  icon: Icon,
-  title,
-  detail,
-  href,
-  action,
-  mono = false,
-}: {
-  icon: typeof UserX;
-  title: string;
-  detail: string;
-  href: string;
-  action: string;
-  mono?: boolean;
-}) {
+function AttentionRow({ item }: { item: Attention }) {
+  const { icon: Icon, action, detail } = ATTENTION[item.kind];
   return (
     <div className="flex items-center gap-3 rounded-card border border-adm-line p-3">
       <span className="grid h-9 w-9 shrink-0 place-items-center rounded-btn bg-[#FEF3C7] text-[#92400E]">
         <Icon className="h-4 w-4" aria-hidden />
       </span>
       <div className="min-w-0 flex-1">
-        <p className={`truncate text-sm font-medium ${mono ? 'font-mono' : ''}`}>{title}</p>
-        <p className="truncate text-xs text-adm-muted">{detail}</p>
+        <p className="truncate text-sm font-medium">
+          {item.trip.originName} → {item.trip.destinationName}
+        </p>
+        <p className="text-xs text-adm-muted">
+          {formatDayTime(item.trip.departureTime)} · {item.trip.plateNumber} ·{' '}
+          {detail(item.minutes)}
+        </p>
       </div>
-      <Link href={href} className="ops-link shrink-0 text-sm">
+      <Link
+        href={
+          item.kind === 'silent'
+            ? `/operations/fleet?trip=${item.tripId}`
+            : `/operations/trips?trip=${item.tripId}`
+        }
+        className="ops-link shrink-0 text-sm"
+      >
         {action}
       </Link>
     </div>
-  );
-}
-
-function UpcomingRow({ trip, driver }: { trip: AdminTrip; driver?: DriverRecord }) {
-  return (
-    <TableRow>
-      <TableCell className="whitespace-nowrap">
-        <p className="font-medium">{formatClock(trip.departureTime)}</p>
-        <p className="font-mono text-xs text-adm-muted">{tripCode(trip.id)}</p>
-      </TableCell>
-      <TableCell>
-        <p className="font-medium">
-          {trip.originName} → {trip.destinationName}
-        </p>
-        <p className="text-xs text-adm-muted">
-          {formatDay(trip.departureTime)} · varış {formatClock(trip.arrivalTime)}
-        </p>
-      </TableCell>
-      <TableCell>
-        <span className="plate">{trip.plateNumber}</span>
-      </TableCell>
-      <TableCell>
-        {driver ? (
-          <span className="flex items-center gap-2 whitespace-nowrap">
-            <Avatar name={initials(driver.firstName, driver.lastName)} />
-            {driver.firstName} {driver.lastName}
-          </span>
-        ) : (
-          <Link href={`/operations/trips?trip=${trip.id}`} className="ops-link whitespace-nowrap">
-            <TriangleAlert className="mr-1 inline h-3.5 w-3.5" aria-hidden />
-            Şoför ata
-          </Link>
-        )}
-      </TableCell>
-      <TableCell>
-        <OccupancyBar sold={trip.soldSeats} total={trip.totalSeats} />
-      </TableCell>
-      <TableCell>
-        <StatusChip status={trip.status} />
-      </TableCell>
-    </TableRow>
   );
 }

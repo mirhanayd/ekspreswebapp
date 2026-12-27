@@ -36,3 +36,4 @@ yarn-error.log*
 # Copied from maplibre-gl at build time (apps/*/scripts/copy-maplibre-worker.mjs)
 apps/passenger-web/public/maplibre/
 apps/driver-web/public/maplibre/
+apps/admin-web/public/maplibre/

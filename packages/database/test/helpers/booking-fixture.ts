@@ -204,7 +204,7 @@ export async function createBookingWorld(client: TestClient) {
     await db.delete(schema.routeStops).where(inArray(schema.routeStops.routeId, [routeId]));
     await db.delete(schema.routes).where(inArray(schema.routes.id, [routeId]));
     await db.delete(schema.locations).where(inArray(schema.locations.id, stopIds));
-    await db.delete(schema.users).where(inArray(schema.users.id, [userId, otherUserId, adminId]));
+    await db.delete(schema.users).where(inArray(schema.users.id, userIds));
   }
 
   return {

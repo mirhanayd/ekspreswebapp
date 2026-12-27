@@ -2,12 +2,7 @@ import { and, asc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import * as schema from '../schema/index.js';
 import { serverDatabase } from './database.js';
 import { ServerError } from './errors.js';
-import {
-  operationsDay,
-  operationsInstant,
-  shiftOperationsDay,
-  utcDate,
-} from './operations-time.js';
+import { operationsDay, operationsInstant, shiftOperationsDay } from './operations-time.js';
 import { SELLABLE_TRIP_STATUSES, type Transaction } from './trip-sales.js';
 import { isUuid } from './validation.js';
 
@@ -389,32 +384,6 @@ export function createTripAdminService(database: () => Database = serverDatabase
         });
         return { status, unchanged: false };
       });
-    },
-
-    /** Who changed what on a trip, its driver assignment included; newest first. */
-    async getTripHistory(tripId: string) {
-      const rows = await database()
-        .select({
-          id: schema.adminAuditLog.id,
-          action: schema.adminAuditLog.action,
-          entity: schema.adminAuditLog.entity,
-          before: schema.adminAuditLog.before,
-          after: schema.adminAuditLog.after,
-          reason: schema.adminAuditLog.reason,
-          createdAt: schema.adminAuditLog.createdAt,
-          actor: sql<string>`${schema.users.firstName} || ' ' || ${schema.users.lastName}`,
-        })
-        .from(schema.adminAuditLog)
-        .innerJoin(schema.users, eq(schema.users.id, schema.adminAuditLog.actorId))
-        .where(
-          and(
-            inArray(schema.adminAuditLog.entity, ['trip', 'trip_driver']),
-            eq(schema.adminAuditLog.entityId, requiredId(tripId, 'Sefer kimliği geçersiz.')),
-          ),
-        )
-        .orderBy(sql`${schema.adminAuditLog.createdAt} desc`)
-        .limit(50);
-      return rows.map((row) => ({ ...row, createdAt: utcDate(row.createdAt).toISOString() }));
     },
   };
 }

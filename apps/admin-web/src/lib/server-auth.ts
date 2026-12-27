@@ -1,6 +1,7 @@
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   adminService,
+  auditService,
   authService,
   clientAddress,
   driverAdminService,
@@ -36,6 +37,7 @@ export async function adminData(path: string, search?: URLSearchParams) {
   if (path.startsWith('/admin/tickets/')) return adminService.getTicket(path.slice(15));
   if (path === '/admin/fleet') return adminService.getFleet();
   if (path === '/admin/reports') return adminService.getReports();
+  if (path === '/admin/audit') return auditService.list();
   throw new ServerError(404, 'Yönetim kaynağı bulunamadı.');
 }
 

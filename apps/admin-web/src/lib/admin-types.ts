@@ -10,9 +10,11 @@ export type AdminOverview = {
 
 export type AdminTrip = {
   id: string;
+  routeId: string;
   routeName: string;
   originName: string;
   destinationName: string;
+  busId: string;
   plateNumber: string;
   departureTime: string;
   arrivalTime: string;
@@ -23,22 +25,36 @@ export type AdminTrip = {
   driverId: string | null;
 };
 
+export type AdminRoute = {
+  id: string;
+  name: string;
+  originName: string;
+  destinationName: string;
+  durationMinutes: number;
+};
+
+export type AdminBus = {
+  id: string;
+  plateNumber: string;
+  model: string | null;
+  totalSeats: number;
+  activeTrips: number;
+};
+
 export type AdminTransport = {
   locations: Array<{ id: string; name: string; type: string }>;
-  routes: Array<{
-    id: string;
-    name: string;
-    originName: string;
-    destinationName: string;
-  }>;
-  buses: Array<{
-    id: string;
-    plateNumber: string;
-    model: string | null;
-    totalSeats: number;
-    activeTrips: number;
-  }>;
+  routes: AdminRoute[];
+  buses: AdminBus[];
   trips: AdminTrip[];
+};
+
+export type DriverRecord = {
+  id: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  isActive: boolean;
+  mustChangePassword: boolean;
 };
 
 export type AdminTicket = {
@@ -48,6 +64,7 @@ export type AdminTicket = {
   issuedAt: string;
   passenger: string;
   passengerEmail: string;
+  plateNumber: string;
   seatNo: string;
   tripId: string;
   routeName: string;
@@ -89,9 +106,24 @@ export type FleetTrip = {
 };
 
 export type AdminReports = {
+  /** The last 14 days, newest first; a day without sales is there with zeros. */
   dailySales: Array<{ date: string; tickets: number; revenueMinor: number }>;
   tripStatuses: Array<{ status: string; value: number }>;
   ticketStatuses: Array<{ status: string; value: number }>;
   occupancy: { seats: number; sold: number; percent: number };
   generatedAt: string;
+};
+
+export type AuditEntry = {
+  id: string;
+  action: string;
+  entity: string;
+  entityId: string;
+  subject: string | null;
+  departureTime: string | null;
+  before: Record<string, string | null> | null;
+  after: Record<string, string | null> | null;
+  reason: string | null;
+  createdAt: string;
+  actor: string;
 };

@@ -16,7 +16,7 @@ function uuid(value: string) {
 
 function driverInput(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value))
-    throw new ServerError(422, 'Sürücü bilgileri geçersiz.');
+    throw new ServerError(422, 'Şoför bilgileri geçersiz.');
   const item = value as Record<string, unknown>;
   const email = typeof item.email === 'string' ? item.email.trim().toLowerCase() : '';
   const firstName = typeof item.firstName === 'string' ? item.firstName.trim() : '';
@@ -29,7 +29,7 @@ function driverInput(value: unknown) {
     lastName.length < 2 ||
     lastName.length > 100
   ) {
-    throw new ServerError(422, 'Geçerli ad, e-posta ve soyad gerekli.');
+    throw new ServerError(422, 'Geçerli ad, soyad ve e-posta gerekli.');
   }
   return { email, firstName, lastName };
 }
@@ -39,6 +39,15 @@ function newPassword(value: unknown) {
     throw new ServerError(422, 'Yeni şifre 12-72 bayt uzunluğunda olmalı.');
   }
   return value;
+}
+
+/** Without 0/o and 1/l, because it is often read out over the phone. 32 letters: no bias. */
+const PASSWORD_LETTERS = 'abcdefghijkmnpqrstuvwxyz23456789';
+
+/** "k7mq-4wzn-p8xd-3hfa": the driver has to replace it at the first sign-in. */
+function createTemporaryPassword() {
+  const text = Array.from(randomBytes(16), (byte) => PASSWORD_LETTERS[byte % 32]).join('');
+  return text.match(/.{4}/g)!.join('-');
 }
 
 export function createDriverAdminService(database: () => Database = serverDatabase) {
@@ -51,15 +60,17 @@ export function createDriverAdminService(database: () => Database = serverDataba
           firstName: schema.users.firstName,
           lastName: schema.users.lastName,
           isActive: schema.users.isActive,
+          /** Still on the password an administrator gave out. */
+          mustChangePassword: schema.users.mustChangePassword,
         })
         .from(schema.users)
         .where(eq(schema.users.role, 'driver'))
-        .orderBy(schema.users.lastName);
+        .orderBy(schema.users.lastName, schema.users.firstName);
     },
 
     async createDriverAccount(adminId: string, input: unknown) {
       const value = driverInput(input);
-      const temporaryPassword = randomBytes(18).toString('base64url');
+      const temporaryPassword = createTemporaryPassword();
       const passwordHash = await bcrypt.hash(temporaryPassword, 12);
       return database().transaction(async (tx) => {
         const [user] = await tx
@@ -101,7 +112,7 @@ export function createDriverAdminService(database: () => Database = serverDataba
           .from(schema.users)
           .where(and(eq(schema.users.id, uuid(driverId)), eq(schema.users.role, 'driver')))
           .for('update');
-        if (!current) throw new ServerError(404, 'Sürücü bulunamadı.');
+        if (!current) throw new ServerError(404, 'Şoför bulunamadı.');
         if (current.isActive === isActive) return current;
         const [user] = await tx
           .update(schema.users)
@@ -139,7 +150,7 @@ export function createDriverAdminService(database: () => Database = serverDataba
           })
           .where(and(eq(schema.users.id, uuid(driverId)), eq(schema.users.role, 'driver')))
           .returning({ id: schema.users.id });
-        if (!user) throw new ServerError(404, 'Sürücü bulunamadı.');
+        if (!user) throw new ServerError(404, 'Şoför bulunamadı.');
         await tx.insert(schema.adminAuditLog).values({
           actorId: adminId,
           action: 'reset_password',
@@ -206,7 +217,7 @@ export function createDriverAdminService(database: () => Database = serverDataba
             ),
           )
           .limit(1);
-        if (!driver) throw new ServerError(404, 'Aktif sürücü bulunamadı.');
+        if (!driver) throw new ServerError(404, 'Aktif şoför bulunamadı.');
 
         const overlap = and(
           ne(schema.trips.id, tripId),
@@ -231,7 +242,7 @@ export function createDriverAdminService(database: () => Database = serverDataba
           .where(and(overlap, eq(schema.tripDrivers.driverId, driverId)))
           .limit(1);
         if (driverConflict && !override)
-          throw new ServerError(409, 'Sürücü aynı saatlerde başka bir seferde.', 'TRIP_OVERLAP', {
+          throw new ServerError(409, 'Şoför aynı saatlerde başka bir seferde.', 'TRIP_OVERLAP', {
             conflictTripId: driverConflict.id,
             kind: 'driver',
           });

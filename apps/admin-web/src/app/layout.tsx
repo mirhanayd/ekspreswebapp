@@ -25,7 +25,10 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Operasyon Merkezi | Siirt Kurtalan Ekspres',
+  title: {
+    default: 'Operasyon Merkezi | Siirt Kurtalan Ekspres',
+    template: '%s | Operasyon Merkezi',
+  },
   description: 'Siirt Kurtalan Ekspres sefer, bilet ve filo operasyon merkezi.',
 };
 
@@ -68,20 +71,10 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
                 </span>
               </div>
 
-              <div className="hidden px-3 md:block">
-                <label htmlFor="branch" className="sr-only">
-                  Şube
-                </label>
-                <div className="relative">
-                  <Building2
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-adm-muted"
-                    aria-hidden
-                  />
-                  <select id="branch" className="ops-field pl-9" defaultValue="siirt">
-                    <option value="siirt">Siirt Merkez</option>
-                  </select>
-                </div>
-              </div>
+              <p className="hidden items-center gap-2 px-6 pb-2 text-sm text-adm-muted md:flex">
+                <Building2 className="h-4 w-4 shrink-0" aria-hidden />
+                Siirt Merkez
+              </p>
 
               <div className="min-w-0 md:flex-1 md:overflow-y-auto">
                 <AdminNav />

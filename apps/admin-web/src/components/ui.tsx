@@ -68,13 +68,14 @@ export const CardContent = ({ children, className = '' }: Base) => (
   <div className={`px-4 py-4 sm:px-5 ${className}`}>{children}</div>
 );
 
-export type BadgeTone = 'brand' | 'live' | 'warn' | 'neutral';
+export type BadgeTone = 'brand' | 'live' | 'warn' | 'neutral' | 'danger';
 
 const badgeTone: Record<BadgeTone, string> = {
   brand: 'chip-brand',
   live: 'chip-live',
   warn: 'chip-warn',
   neutral: 'chip-neutral',
+  danger: 'chip-danger',
 };
 
 export const Badge = ({
@@ -85,9 +86,8 @@ export const Badge = ({
   <span className={`chip-status ${badgeTone[tone]} ${className}`}>{children}</span>
 );
 
-/** Horizontally scrollable table wrapper; tables stay readable on tablets. */
 export const Table = ({ children, className = '' }: Base) => (
-  <div className="overflow-x-auto">
+  <div className="table-box">
     <table className={`data-grid ${className}`}>{children}</table>
   </div>
 );
@@ -134,8 +134,8 @@ export function PageHeader({
 export function EmptyRow({ colSpan, children }: { colSpan: number; children: ReactNode }) {
   return (
     <tr>
-      <td colSpan={colSpan} className="px-4 py-10 text-center text-sm text-adm-muted">
-        {children}
+      <td colSpan={colSpan}>
+        <p className="py-7 text-center text-adm-muted">{children}</p>
       </td>
     </tr>
   );

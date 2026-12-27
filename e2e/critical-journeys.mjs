@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 import { browserUse } from '../playwright.config.mjs';
@@ -30,6 +31,29 @@ async function noPageOverflow(page) {
     true,
     `page should not overflow at ${page.url()}`,
   );
+}
+
+/** Buys a seat with the signed-in passenger of this context, the way the seat map does. */
+async function buySeat(context, trip) {
+  const call = async (method, path, data) => {
+    const response = await context.request[method](`http://127.0.0.1:3000/api/${path}`, { data });
+    assert.equal(response.status(), 200, `${method} ${path}`);
+    return response.json();
+  };
+  const map = await call('get', `seats/trip/${trip.id}`);
+  const seat = map.seats.find((item) => item.status === 'available');
+  const hold = await call('post', 'seats/hold', { tripId: trip.id, seatNo: seat.seatNo });
+  const order = await call('post', 'checkout/order', {
+    tripId: trip.id,
+    seatNo: seat.seatNo,
+    holdId: hold.holdId,
+    passengerFirstName: 'E2E',
+    passengerLastName: 'İptal',
+    idempotencyKey: randomUUID(),
+    expectedTotalMinor: seat.priceMinor,
+  });
+  const { ticket } = await call('post', `checkout/order/${order.id}/pay`);
+  return { ...ticket, totalMinor: order.totalMinor };
 }
 
 async function closeWithin(resource, timeout = 5_000) {
@@ -223,6 +247,90 @@ async function adminJourney(browser) {
   }
 }
 
+/** A trip from the operator's desk to a sold ticket and, once it is cancelled, back to the passenger. */
+async function tripAdministrationJourney(browser) {
+  const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const phone = await browser.newContext({ viewport: browserUse.viewport });
+  const page = await desk.newPage();
+  const day = new Date(Date.now() + 5 * 86_400_000).toLocaleDateString('en-CA', {
+    timeZone: 'Europe/Istanbul',
+  });
+  try {
+    for (const [context, port, account] of [
+      [desk, 3002, admin],
+      [phone, 3000, passenger],
+    ]) {
+      const signedIn = await context.request.post(`http://127.0.0.1:${port}/api/auth/login`, {
+        data: account,
+      });
+      assert.equal(signedIn.status(), 200, `sign in on port ${port}`);
+    }
+
+    await page.goto('http://127.0.0.1:3002/operations/trips?new=1');
+    const form = page.getByRole('dialog', { name: 'Yeni sefer' });
+    await form.getByLabel('Güzergâh').selectOption({ index: 1 });
+    await form.getByLabel('Otobüs').selectOption({ index: 1 });
+    await form.getByLabel('Kalkış günü').fill(day);
+    await form.getByLabel('Kalkış saati').fill('18:20');
+    await form.getByLabel('Bilet fiyatı (₺)').fill('275.50');
+    await form.getByRole('button', { name: 'Seferi aç' }).click();
+    const panel = page.getByRole('region', { name: 'Sefer ayrıntısı' });
+    await visible(panel.getByText(/Sefer açıldı ve satışa çıktı/), 'trip opened');
+    await visible(panel.getByText('275,50 ₺'), 'price of the new trip');
+    await noPageOverflow(page);
+
+    // Passengers can buy it at once, at that price.
+    const transport = await (
+      await desk.request.get('http://127.0.0.1:3002/api/admin/transport')
+    ).json();
+    const trip = transport.trips.find((item) => page.url().includes(item.id));
+    assert.ok(trip, 'the panel is linked to the new trip');
+    const ticket = await buySeat(phone, trip);
+    assert.equal(ticket.totalMinor, 27_550);
+
+    // A sold trip keeps its time: the passenger planned with it.
+    await page.reload();
+    await visible(panel.getByText('1/41'), 'sold seat in the panel');
+    await panel.getByRole('button', { name: 'Düzenle' }).click();
+    const edit = page.getByRole('dialog', { name: 'Seferi düzenle' });
+    assert.equal(await edit.getByLabel('Kalkış saati').isDisabled(), true);
+    await edit.getByRole('button', { name: 'Vazgeç' }).click();
+
+    await panel.getByRole('button', { name: 'Seferi iptal et' }).click();
+    const cancel = page.getByRole('dialog', { name: 'Seferi iptal et' });
+    await visible(cancel.getByText(/1 koltuk satılmış/), 'warning about sold seats');
+    await cancel.getByLabel('Gerekçe').fill('Araç arızası');
+    await cancel.getByRole('button', { name: 'Seferi iptal et' }).click();
+    await visible(
+      // The panel keeps amount and currency together with a non-breaking space.
+      panel.getByText(/1 bilet kapatıldı, iade edilecek tutar 275,50\s₺/),
+      'refund note',
+    );
+    await visible(
+      page.getByRole('region', { name: 'İşlem geçmişi' }).getByText('Gerekçe: Araç arızası'),
+      'reason in the history',
+    );
+
+    const wallet = await (await phone.request.get('http://127.0.0.1:3000/api/tickets')).json();
+    assert.ok(
+      wallet.cancelled.some((item) => item.id === ticket.id),
+      'the passenger sees the ticket as cancelled',
+    );
+    process.stdout.write(
+      'PASS trip administration: open a trip → sold at its price → time locked → cancel with a reason → ticket cancelled\n',
+    );
+  } catch (error) {
+    await mkdir('test-results', { recursive: true });
+    await page
+      .screenshot({ path: 'test-results/trip-administration-failure.png', fullPage: true })
+      .catch(() => {});
+    throw error;
+  } finally {
+    await closeWithin(desk);
+    await closeWithin(phone);
+  }
+}
+
 /**
  * Driver app on the real API, at phone width: stop plan, passenger card with undo, list quick
  * action and the road view. Runs last because it changes the seeded ticket's boarding state.
@@ -349,6 +457,7 @@ export async function runCriticalJourneys({ headed = false } = {}) {
   try {
     await passengerJourney(browser);
     await adminJourney(browser);
+    await tripAdministrationJourney(browser);
   } finally {
     await closeWithin(browser);
   }

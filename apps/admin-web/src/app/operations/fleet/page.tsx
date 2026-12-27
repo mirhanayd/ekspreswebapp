@@ -1,7 +1,8 @@
-import type { DriverRecord } from '@/app/operations/trips/DriverManagement';
-import { AdminTransport, FleetTrip } from '@/lib/admin-types';
+import type { AdminTransport, DriverRecord, FleetTrip } from '@/lib/admin-types';
 import { adminApiJson, adminApiJsonOptional } from '@/lib/server-api';
 import FleetMapView, { type FleetTripContext } from './FleetMapView';
+
+export const metadata = { title: 'Canlı filo' };
 
 export default async function FleetPage({
   searchParams,

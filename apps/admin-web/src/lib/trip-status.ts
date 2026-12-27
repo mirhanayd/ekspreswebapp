@@ -30,31 +30,72 @@ export function statusMeta(status: string) {
 }
 
 export const isClosedTrip = (status: string) => status === 'completed' || status === 'cancelled';
+/** Seats are on sale and the trip can still be changed or cancelled. */
+export const isOpenTrip = (status: string) => status === 'scheduled' || status === 'boarding';
+export const isRunningTrip = (status: string) => status === 'boarding' || status === 'in_transit';
+
+export type TicketStatus = 'active' | 'used' | 'cancelled';
+
+export const ticketStatusMeta: Record<
+  TicketStatus,
+  { label: string; tone: 'live' | 'neutral' | 'danger' }
+> = {
+  active: { label: 'Aktif', tone: 'live' },
+  used: { label: 'Kullanıldı', tone: 'neutral' },
+  cancelled: { label: 'İptal', tone: 'danger' },
+};
+
+export function ticketMeta(status: string) {
+  return ticketStatusMeta[status as TicketStatus] ?? { label: status, tone: 'neutral' as const };
+}
 
 /** Operations run on Turkey time; server components render on UTC hosts. */
 export const OPERATIONS_TIME_ZONE = 'Europe/Istanbul';
+/** Turkey has kept this offset all year since 2016. */
+const OPERATIONS_OFFSET = '+03:00';
 
-export function formatClock(value: string | Date) {
-  return new Date(value).toLocaleTimeString('tr-TR', {
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: OPERATIONS_TIME_ZONE,
-  });
-}
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-export function formatDay(value: string | Date) {
-  return new Date(value).toLocaleDateString('tr-TR', {
-    day: '2-digit',
-    month: 'short',
-    timeZone: OPERATIONS_TIME_ZONE,
-  });
-}
+const zoned = (options: Intl.DateTimeFormatOptions) =>
+  new Intl.DateTimeFormat('tr-TR', { timeZone: OPERATIONS_TIME_ZONE, ...options });
+
+const clock = zoned({ hour: '2-digit', minute: '2-digit' });
+const shortDay = zoned({ day: '2-digit', month: 'short' });
+const longDay = zoned({ day: 'numeric', month: 'long', weekday: 'long' });
+const dateTime = zoned({ day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const fullDateTime = zoned({
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+const isoDay = new Intl.DateTimeFormat('en-CA', { timeZone: OPERATIONS_TIME_ZONE });
+
+export const formatClock = (value: string | Date) => clock.format(new Date(value));
+export const formatDay = (value: string | Date) => shortDay.format(new Date(value));
+/** "28 Aralık Pazartesi" */
+export const formatLongDay = (value: string | Date) => longDay.format(new Date(value));
+/** "28 Ara 09:00" */
+export const formatDayTime = (value: string | Date) => dateTime.format(new Date(value));
+/** "28 Aralık 2026 09:00" */
+export const formatDateTime = (value: string | Date) => fullDateTime.format(new Date(value));
 
 /** YYYY-MM-DD in operations time, comparable with report day keys. */
-export function dayKey(value: string | Date) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: OPERATIONS_TIME_ZONE }).format(
-    new Date(value),
-  );
+export const dayKey = (value: string | Date) => isoDay.format(new Date(value));
+
+export function shiftDay(key: string, days: number) {
+  return new Date(Date.parse(`${key}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** The instant of a day and time an operator typed, or null while either is incomplete. */
+export function operationsInstant(day: string, time: string) {
+  const value = new Date(`${day}T${time}:00${OPERATIONS_OFFSET}`);
+  return Number.isNaN(value.getTime()) ? null : value;
+}
+
+export function isSameOperationsDay(value: string | Date, reference: string | Date = new Date()) {
+  return dayKey(value) === dayKey(reference);
 }
 
 /** Short operator-facing code derived from the trip id (no separate trip number exists). */
@@ -66,18 +107,25 @@ export function initials(firstName: string, lastName: string) {
   return `${firstName.charAt(0)}${lastName.charAt(0)}`.toLocaleUpperCase('tr-TR');
 }
 
-export function isSameOperationsDay(value: string | Date, reference: string | Date = new Date()) {
-  return dayKey(value) === dayKey(reference);
+/** "350 ₺"; kuruş are shown only when there are any. */
+export function formatMoney(minor: number) {
+  return `${(minor / 100).toLocaleString('tr-TR', {
+    minimumFractionDigits: minor % 100 ? 2 : 0,
+    maximumFractionDigits: 2,
+  })}\u00a0₺`;
 }
 
-export function formatMoney(minor: number) {
-  return `${(minor / 100).toLocaleString('tr-TR', { maximumFractionDigits: 0 })} ₺`;
+export function formatDuration(minutes: number) {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (!hours) return `${rest} dk`;
+  return rest ? `${hours} sa ${rest} dk` : `${hours} sa`;
 }
 
 /** Two trips overlap when their [departure, arrival] windows intersect. */
 export function tripsOverlap(
-  a: { departureTime: string; arrivalTime: string },
-  b: { departureTime: string; arrivalTime: string },
+  a: { departureTime: string | Date; arrivalTime: string | Date },
+  b: { departureTime: string | Date; arrivalTime: string | Date },
 ) {
   return (
     new Date(a.departureTime).getTime() < new Date(b.arrivalTime).getTime() &&

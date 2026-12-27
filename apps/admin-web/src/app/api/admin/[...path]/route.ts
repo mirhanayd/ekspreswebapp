@@ -1,5 +1,11 @@
 import { NextRequest } from 'next/server';
-import { driverAdminService, readJsonBody, ServerError, tripAdminService } from '@ekspres/database';
+import {
+  auditService,
+  driverAdminService,
+  readJsonBody,
+  ServerError,
+  tripAdminService,
+} from '@ekspres/database';
 import { adminData, adminErrorResponse, requireAdmin } from '@/lib/server-auth';
 
 export const runtime = 'nodejs';
@@ -30,7 +36,7 @@ const mutations: Record<string, Mutation> = {
   'PUT trips/:id/driver': {
     run: async (adminId, id, body) => {
       const input = await body();
-      if (typeof input.driverId !== 'string') throw new ServerError(422, 'Sürücü seçin.');
+      if (typeof input.driverId !== 'string') throw new ServerError(422, 'Şoför seçin.');
       return driverAdminService.assign(
         adminId,
         id,
@@ -77,7 +83,7 @@ export async function GET(request: NextRequest, context: Context) {
       return reply(await driverAdminService.getAssignment(path[1]!));
     }
     if (path.length === 3 && path[0] === 'trips' && path[2] === 'history') {
-      return reply(await tripAdminService.getTripHistory(path[1]!));
+      return reply(await auditService.list({ tripId: path[1]! }));
     }
     return reply(await adminData(`/admin/${path.join('/')}`, request.nextUrl.searchParams));
   } catch (error) {

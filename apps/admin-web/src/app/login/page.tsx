@@ -2,7 +2,7 @@ import Image from 'next/image';
 import { LockKeyhole, ShieldCheck } from 'lucide-react';
 import { LoginForm } from './LoginForm';
 
-export const metadata = { title: 'Giriş | Operasyon Merkezi' };
+export const metadata = { title: 'Giriş' };
 
 export default function LoginPage() {
   return (

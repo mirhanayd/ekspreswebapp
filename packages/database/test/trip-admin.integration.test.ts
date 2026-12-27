@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { and, desc, eq } from 'drizzle-orm';
 import * as schema from '../src/schema/index.js';
+import { createAuditService } from '../src/server/audit-service.js';
 import { createCheckoutService } from '../src/server/checkout-service.js';
+import { createDriverAdminService } from '../src/server/driver-admin-service.js';
 import { operationsDay, shiftOperationsDay } from '../src/server/operations-time.js';
 import { createSeatService } from '../src/server/seat-service.js';
 import { createTicketService } from '../src/server/ticket-service.js';
@@ -270,5 +272,40 @@ describe('trip administration against PostgreSQL', () => {
     await expect(
       admin.setTripStatus(world.adminId, id, { status: 'cancelled', reason: 'Kestirme' }),
     ).rejects.toMatchObject({ status: 422 });
+  });
+
+  it('keeps a history that reads without looking up ids', async () => {
+    const drivers = createDriverAdminService(() => client.db);
+    const audit = createAuditService(() => client.db);
+    const id = await create();
+    await admin.updateTrip(world.adminId, id, { price: 500 });
+    await drivers.assign(world.adminId, id, world.driverId);
+    await drivers.unassign(world.adminId, id);
+    await create({ time: '18:00' });
+
+    const history = await audit.list({ tripId: id });
+    expect(history.map((entry) => `${entry.entity} ${entry.action}`)).toEqual([
+      'trip_driver unassign',
+      'trip_driver assign',
+      'trip update',
+      'trip create',
+    ]);
+    expect(history[0]).toMatchObject({
+      actor: 'Test Kullanıcı',
+      subject: expect.stringMatching(/^Test /),
+      departureTime: `${tomorrow}T11:30:00.000Z`,
+      before: { driver: 'Test Kullanıcı' },
+      after: { driver: null },
+    });
+
+    await drivers.setDriverActive(world.adminId, world.driverId, false);
+    const latest = (await audit.list()).find((entry) => entry.entityId === world.driverId);
+    expect(latest).toMatchObject({
+      entity: 'driver',
+      action: 'deactivate',
+      subject: 'Test Kullanıcı',
+      departureTime: null,
+    });
+    await expect(audit.list({ tripId: 'x' })).rejects.toMatchObject({ status: 400 });
   });
 });

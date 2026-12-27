@@ -106,6 +106,9 @@ describe('driver administration against isolated PostgreSQL', () => {
     const second = await service.createDriverAccount(adminId, input('Second'));
     driverIds.push(second.id);
     expect(first).not.toHaveProperty('passwordHash');
+    // Read out over the phone and typed once, so no look-alike letters.
+    expect(first.temporaryPassword).toMatch(/^([a-km-np-z2-9]{4}-){3}[a-km-np-z2-9]{4}$/);
+    expect(first.temporaryPassword).not.toBe(second.temporaryPassword);
     await expect(service.createDriverAccount(adminId, firstInput)).rejects.toMatchObject({
       status: 409,
     });

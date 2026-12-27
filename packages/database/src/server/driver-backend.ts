@@ -14,7 +14,7 @@ import { requireUuid } from './validation.js';
 export async function requireDriver(token: string | undefined) {
   const user = await authService.session(token);
   if (user.role !== 'driver') {
-    throw new ServerError(403, 'Bu hesap sürücü uygulamasına yetkili değil.');
+    throw new ServerError(403, 'Bu hesap şoför uygulamasına yetkili değil.');
   }
   if (user.mustChangePassword) {
     throw new ServerError(
@@ -79,10 +79,10 @@ async function assertAssignment(driverId: string, tripId: string) {
     .limit(1);
 
   if (!row?.isActive || row.role !== 'driver') {
-    throw new ServerError(403, 'Sürücü hesabı etkin değil.');
+    throw new ServerError(403, 'Şoför hesabı etkin değil.');
   }
   if (!row.busId || !row.status) {
-    throw new ServerError(403, 'Bu sefer bu sürücüye atanmış değil.');
+    throw new ServerError(403, 'Bu sefer bu şoföre atanmış değil.');
   }
   return { busId: row.busId, status: row.status };
 }

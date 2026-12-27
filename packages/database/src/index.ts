@@ -44,6 +44,7 @@ export {
   type TicketFilter,
 } from './server/admin-service.js';
 export { tripAdminService, createTripAdminService } from './server/trip-admin-service.js';
+export { auditService, createAuditService, type AuditEntry } from './server/audit-service.js';
 export { driverAdminService, createDriverAdminService } from './server/driver-admin-service.js';
 export {
   trackingService,

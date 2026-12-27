@@ -93,6 +93,10 @@
     @apply text-adm-muted hover:bg-adm-bg hover:text-adm-text;
   }
 
+  .ops-btn-danger {
+    @apply bg-[#991B1B] text-white hover:bg-[#7F1D1D];
+  }
+
   .ops-icon-btn {
     @apply inline-grid h-10 w-10 shrink-0 place-items-center rounded-btn border border-adm-line bg-white text-adm-muted transition hover:bg-adm-bg hover:text-adm-text;
   }
@@ -101,8 +105,71 @@
     @apply h-10 w-full rounded-btn border border-adm-line bg-white px-3 text-sm text-adm-text transition placeholder:text-adm-muted focus:border-adm-brand focus:outline-none focus:ring-4 focus:ring-brand-50;
   }
 
+  textarea.ops-field {
+    @apply h-auto py-2;
+  }
+
+  .ops-field:disabled {
+    @apply cursor-not-allowed bg-adm-bg text-adm-muted;
+  }
+
   .ops-label {
     @apply mb-1.5 block text-xs font-medium text-adm-muted;
+  }
+
+  .ops-hint {
+    @apply mt-1.5 text-xs text-adm-muted;
+  }
+
+  /* !m-auto: a dialog often stands inside a spaced list, whose margins would push it to the top. */
+  .ops-dialog {
+    @apply !m-auto w-[calc(100vw-2rem)] max-w-lg overflow-hidden rounded-card border border-adm-line bg-white p-0 text-adm-text shadow-xl;
+    max-height: min(46rem, calc(100dvh - 2rem));
+  }
+
+  .ops-dialog[open] {
+    @apply flex flex-col;
+  }
+
+  .ops-dialog::backdrop {
+    background: rgb(16 24 40 / 0.35);
+  }
+
+  .ops-filter {
+    @apply inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-adm-line bg-white px-3 text-sm font-medium text-adm-muted transition hover:text-adm-text;
+  }
+
+  .ops-filter[aria-pressed='true'] {
+    @apply border-adm-text bg-adm-text text-white;
+  }
+
+  .ops-segment {
+    @apply inline-flex shrink-0 rounded-btn border border-adm-line bg-adm-bg p-0.5;
+  }
+
+  .ops-segment button {
+    @apply h-9 rounded-[6px] px-3 text-sm font-medium text-adm-muted transition;
+  }
+
+  .ops-segment button[aria-pressed='true'] {
+    @apply bg-white text-adm-text shadow-card;
+  }
+
+  /* Not in the first moments, so pages that open quickly do not flicker. */
+  .late-spinner {
+    animation:
+      spin 1s linear infinite,
+      late-appear 150ms step-end;
+  }
+
+  @keyframes late-appear {
+    from {
+      opacity: 0;
+    }
+  }
+
+  .skeleton {
+    @apply animate-pulse rounded-btn bg-adm-line motion-reduce:animate-none;
   }
 
   .ops-link {
@@ -137,20 +204,60 @@
     @apply inline-flex items-center whitespace-nowrap rounded-md border border-adm-line bg-adm-bg px-1.5 py-0.5 font-mono text-xs font-medium text-adm-text;
   }
 
+  /* Wide tables scroll inside their own box; `relative` keeps their hidden labels in there too. */
+  .table-box {
+    @apply relative overflow-x-auto;
+    container-type: inline-size;
+  }
+
+  /* Lists of trips fold by the width of that box: some stand next to a panel. */
+  @container (max-width: 639px) {
+    .trip-driver-col {
+      display: none;
+    }
+  }
+
+  @container (min-width: 640px) {
+    .trip-driver-line {
+      display: none;
+    }
+  }
+
+  @container (max-width: 479px) {
+    .trip-state-col {
+      display: none;
+    }
+  }
+
+  @container (min-width: 480px) {
+    .trip-state-line {
+      display: none;
+    }
+  }
+
   .data-grid {
     @apply w-full border-collapse text-sm;
   }
 
   .data-grid thead th {
-    @apply whitespace-nowrap border-b border-adm-line bg-adm-bg px-4 py-2.5 text-left text-xs font-medium text-adm-muted;
+    @apply whitespace-nowrap border-b border-adm-line bg-adm-bg px-4 py-2.5 text-xs font-medium text-adm-muted;
+  }
+
+  /* Without weight of its own, so a column of numbers can align its head to the right. */
+  :where(.data-grid thead th) {
+    text-align: left;
   }
 
   .data-grid tbody td {
     @apply border-b border-adm-line px-4 py-3 align-middle text-adm-text;
   }
 
-  .data-grid tbody tr:last-child td {
+  .data-grid tbody:last-child tr:last-child td {
     @apply border-b-0;
+  }
+
+  .data-grid tbody th[scope='rowgroup'] {
+    @apply border-b border-adm-line bg-adm-bg/70 px-4 py-2 text-left text-xs font-semibold text-adm-text;
   }
 
   .data-grid tbody tr:hover {
@@ -162,7 +269,7 @@
   }
 
   .metric-value {
-    @apply text-3xl font-semibold tracking-tight text-adm-text;
+    @apply text-2xl font-semibold tracking-tight text-adm-text sm:text-3xl;
   }
 
   .ops-meter {
@@ -187,25 +294,59 @@
 }
 
 .fleet-marker {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  cursor: pointer;
+}
+
+.fleet-marker-body {
   display: grid;
   place-items: center;
   width: 34px;
   height: 34px;
   border: 3px solid #fff;
   border-radius: 999px;
-  background: #5d6b7e;
+  background: #344054;
   color: #fff;
   box-shadow: 0 4px 12px rgba(16, 24, 40, 0.25);
-  cursor: pointer;
+}
+
+.fleet-marker[data-fresh='false'] .fleet-marker-body {
+  background: #8a96a8;
 }
 
 .fleet-marker[data-selected='true'] {
-  background: #b8261b;
+  z-index: 1;
+}
+
+.fleet-marker[data-selected='true'] .fleet-marker-body {
   width: 40px;
   height: 40px;
+  background: #b8261b;
+}
+
+.fleet-marker[data-selected='true'][data-fresh='false'] .fleet-marker-body {
+  background: #c98a84;
 }
 
 .fleet-marker svg {
   width: 16px;
   height: 16px;
+}
+
+.fleet-marker-plate {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(16, 24, 40, 0.2);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
 }

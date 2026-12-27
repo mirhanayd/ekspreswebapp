@@ -15,5 +15,6 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!api/|_next/static|_next/image|favicon.ico).*)'],
+  // Files of the app itself stay public: the sign-in page shows the logo and the tab icon too.
+  matcher: ['/((?!api/|_next/static|_next/image|icon.svg|brand/|maplibre/).*)'],
 };

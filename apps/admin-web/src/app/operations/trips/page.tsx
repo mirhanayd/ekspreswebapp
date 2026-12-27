@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Activity, BusFront, MapPin, Route as RouteIcon } from 'lucide-react';
+import { Activity, BusFront, MapPin, Plus, Route as RouteIcon } from 'lucide-react';
 import {
   Badge,
   Card,
@@ -9,20 +9,17 @@ import {
   CardTitle,
   PageHeader,
 } from '@/components/ui';
-import { AdminTransport } from '@/lib/admin-types';
+import type { AdminTransport, DriverRecord } from '@/lib/admin-types';
 import { adminApiJson } from '@/lib/server-api';
-import { DriverManagement, type DriverRecord } from './DriverManagement';
+import { formatDuration } from '@/lib/trip-status';
 import { TripsBoard } from './TripsBoard';
 
-export default async function TripsPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ trip?: string }>;
-}) {
-  const [operations, drivers, params] = await Promise.all([
+export const metadata = { title: 'Seferler' };
+
+export default async function TripsPage() {
+  const [transport, drivers] = await Promise.all([
     adminApiJson<AdminTransport>('/admin/transport'),
     adminApiJson<DriverRecord[]>('/admin/drivers'),
-    searchParams,
   ]);
 
   return (
@@ -30,27 +27,31 @@ export default async function TripsPage({
       <PageHeader
         eyebrow="Operasyon"
         title="Seferler"
-        description={`${operations.trips.length} sefer · ${operations.routes.length} rota · ${operations.buses.length} otobüs`}
+        description="Sefer açın, değiştirin, iptal edin ve şoför atayın."
         actions={
-          <Link href="/operations/fleet" className="ops-btn ops-btn-secondary">
-            <Activity className="h-4 w-4" aria-hidden />
-            Canlı filo
-          </Link>
+          <>
+            <Link href="/operations/fleet" className="ops-btn ops-btn-secondary">
+              <Activity className="h-4 w-4" aria-hidden />
+              Canlı filo
+            </Link>
+            <Link href="/operations/trips?new=1" className="ops-btn ops-btn-primary">
+              <Plus className="h-4 w-4" aria-hidden />
+              Yeni sefer
+            </Link>
+          </>
         }
       />
 
-      <TripsBoard trips={operations.trips} drivers={drivers} initialTripId={params.trip ?? null} />
-
-      <DriverManagement drivers={drivers} />
+      <TripsBoard transport={transport} drivers={drivers} now={new Date().toISOString()} />
 
       <div className="grid gap-3 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle>Rotalar</CardTitle>
-            <CardDescription>Tanımlı hatlar ve uç noktaları</CardDescription>
+            <CardTitle>Güzergâhlar</CardTitle>
+            <CardDescription>Tanımlı hatlar ve yolculuk süreleri</CardDescription>
           </CardHeader>
           <CardContent className="space-y-2">
-            {operations.routes.map((route) => (
+            {transport.routes.map((route) => (
               <div
                 key={route.id}
                 className="flex items-center gap-3 rounded-card border border-adm-line p-3"
@@ -64,13 +65,14 @@ export default async function TripsPage({
                     <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden />
                     <span className="truncate">
                       {route.originName} → {route.destinationName}
+                      {route.durationMinutes ? ` · ${formatDuration(route.durationMinutes)}` : ''}
                     </span>
                   </p>
                 </div>
               </div>
             ))}
-            {!operations.routes.length ? (
-              <p className="py-6 text-center text-sm text-adm-muted">Tanımlı rota bulunmuyor.</p>
+            {!transport.routes.length ? (
+              <p className="py-6 text-center text-sm text-adm-muted">Tanımlı güzergâh yok.</p>
             ) : null}
           </CardContent>
         </Card>
@@ -78,10 +80,10 @@ export default async function TripsPage({
         <Card>
           <CardHeader>
             <CardTitle>Otobüsler</CardTitle>
-            <CardDescription>Filo envanteri ve anlık görev durumu</CardDescription>
+            <CardDescription>Filo envanteri ve şu anki görev durumu</CardDescription>
           </CardHeader>
           <CardContent className="space-y-2">
-            {operations.buses.map((bus) => (
+            {transport.buses.map((bus) => (
               <div
                 key={bus.id}
                 className="flex items-center justify-between gap-3 rounded-card border border-adm-line p-3"
@@ -102,8 +104,8 @@ export default async function TripsPage({
                 </Badge>
               </div>
             ))}
-            {!operations.buses.length ? (
-              <p className="py-6 text-center text-sm text-adm-muted">Kayıtlı otobüs bulunmuyor.</p>
+            {!transport.buses.length ? (
+              <p className="py-6 text-center text-sm text-adm-muted">Kayıtlı otobüs yok.</p>
             ) : null}
           </CardContent>
         </Card>

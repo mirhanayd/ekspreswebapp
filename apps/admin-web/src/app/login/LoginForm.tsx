@@ -3,6 +3,7 @@
 import { FormEvent, useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, LoaderCircle, TriangleAlert } from 'lucide-react';
+import { messageOf } from '@/lib/admin-client';
 
 export function LoginForm() {
   const router = useRouter();
@@ -15,19 +16,24 @@ export function LoginForm() {
     setPending(true);
     setError('');
     const data = new FormData(event.currentTarget);
-    const response = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: data.get('email'), password: data.get('password') }),
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      setError(payload.message || 'Giriş yapılamadı.');
+    try {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: data.get('email'), password: data.get('password') }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.message || 'Giriş yapılamadı.');
+      router.replace('/dashboard');
+      router.refresh();
+    } catch (cause) {
+      setError(
+        cause instanceof TypeError
+          ? 'Sunucuya ulaşılamadı. Bağlantıyı kontrol edip tekrar deneyin.'
+          : messageOf(cause),
+      );
       setPending(false);
-      return;
     }
-    router.replace('/dashboard');
-    router.refresh();
   }
 
   return (
@@ -42,7 +48,6 @@ export function LoginForm() {
           type="email"
           required
           autoComplete="email"
-          placeholder="admin@siirtkurtalan.demo"
           className="ops-field h-11"
         />
       </div>
