@@ -1,5 +1,5 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Pool } from 'pg';
+import { Pool } from './pg-pool.js';
 import * as schema from './schema/index.js';
 import { DatabaseConfig, validateConfig } from './config.js';
 

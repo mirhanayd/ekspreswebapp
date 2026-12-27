@@ -4,6 +4,7 @@ import { serverDatabase as db } from './database.js';
 import * as schema from '../schema/index.js';
 import { alightingNotifier } from './alighting-notifications.js';
 import { buildStopManifest } from './driver-stops.js';
+import { utcDate } from './operations-time.js';
 import { publishManagedTrackingPosition } from './tracking-service.js';
 
 export { ServerError as DriverBackendError } from './errors.js';
@@ -156,7 +157,7 @@ export async function getDriverTrip(driverId: string, tripId: string) {
     latitude: number;
     speed_kph: number;
     heading_deg: number;
-    recorded_at: Date | string;
+    recorded_at: string;
     sequence: number;
     source: string;
   }>(sql`
@@ -178,7 +179,7 @@ export async function getDriverTrip(driverId: string, tripId: string) {
         latitude: Number(latest.latitude),
         speedKph: Number(latest.speed_kph),
         headingDeg: Number(latest.heading_deg),
-        recordedAt: new Date(latest.recorded_at).toISOString(),
+        recordedAt: utcDate(latest.recorded_at).toISOString(),
         sequence: Number(latest.sequence),
         source: latest.source,
       }

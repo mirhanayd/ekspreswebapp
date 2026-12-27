@@ -2,6 +2,7 @@ import { and, count, desc, eq, gte, sql } from 'drizzle-orm';
 import * as schema from '../schema/index.js';
 import { serverDatabase } from './database.js';
 import { ServerError } from './errors.js';
+import { utcDate } from './operations-time.js';
 
 type Database = ReturnType<typeof serverDatabase>;
 type FleetFreshness = 'live' | 'delayed' | 'stale' | 'offline';
@@ -20,16 +21,8 @@ export function adminFleetFreshness(ageSeconds: number | null): FleetFreshness {
   return 'live';
 }
 
-/**
- * Raw SQL projections can be returned as ISO strings by serverless Postgres
- * clients, even when the same timestamp column is returned as a Date through
- * a Drizzle schema column.
- */
 export function normalizeAdminTimestamp(value: Date | string | null): Date | null {
-  if (value === null) return null;
-  const normalized = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(normalized.getTime())) throw new Error('Invalid admin timestamp.');
-  return normalized;
+  return value === null ? null : utcDate(value);
 }
 
 export function createAdminService(database: () => Database = serverDatabase) {

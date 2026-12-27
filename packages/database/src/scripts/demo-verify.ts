@@ -1,6 +1,6 @@
 import * as dotenv from 'dotenv';
 import { join } from 'path';
-import { Pool } from 'pg';
+import { Pool } from '../pg-pool.js';
 import { DEMO_CREDENTIALS, DEMO_IDS } from '../demo-constants.js';
 
 dotenv.config({ path: join(process.cwd(), '../../.env') });

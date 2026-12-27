@@ -1,10 +1,11 @@
 import * as dotenv from 'dotenv';
 import { createHash } from 'crypto';
 import { join } from 'path';
-import { Pool, PoolClient } from 'pg';
+import { Pool, type PoolClient } from '../pg-pool.js';
 import { DEMO_CREDENTIALS } from '../demo-constants.js';
 import { STAGING_IDS, stagingUuid } from '../staging-fixture-ids.js';
 import { COACH_SEAT_COUNT } from '../seat-layout.js';
+import { operationsDay, operationsInstant } from '../server/operations-time.js';
 
 dotenv.config({ path: join(process.cwd(), '../../.env') });
 
@@ -75,14 +76,7 @@ const routeLine: Array<[number, number]> = stopPlan.flatMap((stop): Array<[numbe
 
 /** Today at 12:43 in Istanbul, whatever time zone the script runs in. */
 function departureToday() {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Europe/Istanbul',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date());
-  const part = (type: string) => Number(parts.find((item) => item.type === type)?.value);
-  return new Date(Date.UTC(part('year'), part('month') - 1, part('day'), 12 - 3, 43));
+  return operationsInstant(operationsDay(), '12:43') as Date;
 }
 
 function assertStagingDatabase(connectionString: string) {

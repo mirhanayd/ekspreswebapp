@@ -2,9 +2,10 @@ import * as bcrypt from 'bcryptjs';
 import { createHash } from 'crypto';
 import * as dotenv from 'dotenv';
 import { join } from 'path';
-import { Pool, PoolClient } from 'pg';
+import { Pool, type PoolClient } from './pg-pool.js';
 import { DEMO_CREDENTIALS, DEMO_IDS, demoUuid } from './demo-constants.js';
 import { COACH_SEAT_COUNT, createCoachSeatLayout } from './seat-layout.js';
+import { operationsDay, operationsInstant, shiftOperationsDay } from './server/operations-time.js';
 
 dotenv.config({ path: join(process.cwd(), '../../.env') });
 
@@ -38,12 +39,9 @@ function assertLocalDemoDatabase(connectionString: string) {
   }
 }
 
-function dateAt(dayOffset: number, hour: number, minute = 0) {
-  const value = new Date();
-  value.setHours(0, 0, 0, 0);
-  value.setDate(value.getDate() + dayOffset);
-  value.setHours(hour, minute, 0, 0);
-  return value;
+/** A Turkish timetable hour `dayOffset` days from today, whatever zone the seed runs in. */
+function dateAt(dayOffset: number, time: string) {
+  return operationsInstant(shiftOperationsDay(operationsDay(), dayOffset), time) as Date;
 }
 
 async function insertUsers(client: PoolClient) {
@@ -111,20 +109,20 @@ async function insertTransport(client: PoolClient) {
   const trips = [
     {
       id: DEMO_IDS.morningTrip,
-      departure: dateAt(1, 9),
-      arrival: dateAt(1, 12),
+      departure: dateAt(1, '09:00'),
+      arrival: dateAt(1, '12:00'),
       status: 'scheduled',
     },
     {
       id: DEMO_IDS.afternoonTrip,
-      departure: dateAt(1, 14),
-      arrival: dateAt(1, 17),
+      departure: dateAt(1, '14:00'),
+      arrival: dateAt(1, '17:00'),
       status: 'scheduled',
     },
     {
       id: DEMO_IDS.followingTrip,
-      departure: dateAt(2, 9),
-      arrival: dateAt(2, 12),
+      departure: dateAt(2, '09:00'),
+      arrival: dateAt(2, '12:00'),
       status: 'scheduled',
     },
     {

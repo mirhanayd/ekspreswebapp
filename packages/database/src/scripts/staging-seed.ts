@@ -1,10 +1,11 @@
 import * as dotenv from 'dotenv';
 import { createHash } from 'crypto';
 import { join } from 'path';
-import { Pool, PoolClient } from 'pg';
+import { Pool, type PoolClient } from '../pg-pool.js';
 import { DEMO_CREDENTIALS } from '../demo-constants.js';
 import { STAGING_IDS, stagingUuid } from '../staging-fixture-ids.js';
 import { COACH_SEAT_COUNT, createCoachSeatLayout } from '../seat-layout.js';
+import { operationsDay, operationsInstant, shiftOperationsDay } from '../server/operations-time.js';
 
 dotenv.config({ path: join(process.cwd(), '../../.env') });
 
@@ -49,18 +50,9 @@ function assertStagingDatabase(connectionString: string) {
   }
 }
 
-function dateAt(dayOffset: number, hour: number, minute = 0) {
-  // Türkiye stays at UTC+03:00. Derive the calendar day in Istanbul even when
-  // the seed runs in a UTC container or a developer's different time zone.
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Europe/Istanbul',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date());
-  const part = (type: string) => Number(parts.find((item) => item.type === type)?.value);
-  const midnightUtc = Date.UTC(part('year'), part('month') - 1, part('day') + dayOffset);
-  return new Date(midnightUtc + (hour - 3) * 60 * 60 * 1000 + minute * 60 * 1000);
+/** A Turkish timetable hour `dayOffset` days from today, whatever zone the seed runs in. */
+function dateAt(dayOffset: number, time: string) {
+  return operationsInstant(shiftOperationsDay(operationsDay(), dayOffset), time) as Date;
 }
 
 async function assertFixtureOwnership(client: PoolClient, driverId: string, passengerId: string) {
@@ -211,20 +203,20 @@ async function upsertTransport(client: PoolClient, driverId: string) {
     },
     {
       id: STAGING_IDS.morningTrip,
-      departure: dateAt(1, 9),
-      arrival: dateAt(1, 12),
+      departure: dateAt(1, '09:00'),
+      arrival: dateAt(1, '12:00'),
       status: 'scheduled',
     },
     {
       id: STAGING_IDS.afternoonTrip,
-      departure: dateAt(1, 14),
-      arrival: dateAt(1, 17),
+      departure: dateAt(1, '14:00'),
+      arrival: dateAt(1, '17:00'),
       status: 'scheduled',
     },
     {
       id: STAGING_IDS.followingTrip,
-      departure: dateAt(2, 9),
-      arrival: dateAt(2, 12),
+      departure: dateAt(2, '09:00'),
+      arrival: dateAt(2, '12:00'),
       status: 'scheduled',
     },
   ];
