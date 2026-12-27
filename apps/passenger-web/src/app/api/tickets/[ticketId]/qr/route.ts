@@ -1,5 +1,6 @@
 import { ticketService } from '@ekspres/database';
 import { NextRequest } from 'next/server';
+import { qrSvgPath } from '@/lib/qr';
 import { requirePassenger } from '@/lib/server-auth';
 import { errorResponse, json } from '@/lib/server-response';
 
@@ -15,7 +16,8 @@ export async function GET(
       requirePassenger(request),
       context.params,
     ]);
-    return json(await ticketService.getTicketQr(ticketId, principal.id));
+    const code = await ticketService.getTicketQr(ticketId, principal.id);
+    return json({ ...code, drawing: qrSvgPath(code.payload) });
   } catch (error) {
     return errorResponse(error, 'ticket operation');
   }

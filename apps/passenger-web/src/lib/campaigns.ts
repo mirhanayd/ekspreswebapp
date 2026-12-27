@@ -1,3 +1,6 @@
+import { dayDate, today } from './days';
+import { formatDayMonth } from './format';
+
 /**
  * Mobile-only passenger campaigns.
  *
@@ -16,24 +19,28 @@ export type Campaign = {
   reward: string;
   rewardNote: string;
   artwork: 'ticket' | 'seats' | 'invite';
-  /** Reward tier this campaign feeds, matching the home progress ladder. */
-  tier?: 25 | 50 | 75;
   howItWorks: string[];
   terms: string[];
 };
 
-export const campaignValidUntil = '31 Aralık 2026';
+/** The last day of every campaign below; from the next day on they are no longer shown. */
+const CAMPAIGNS_END = '2026-12-31';
+/** "31 Aralık 2026" */
+export const campaignValidUntil = `${formatDayMonth(dayDate(CAMPAIGNS_END))} ${CAMPAIGNS_END.slice(0, 4)}`;
 
-export const campaigns: Campaign[] = [
+/** Shown with every campaign until the checkout applies them. */
+export const CAMPAIGN_NOTICE =
+  'Kampanyalar şimdilik tanıtım amaçlıdır; indirimler ve davet ödülleri henüz ödeme tutarına yansımaz.';
+
+const campaigns: Campaign[] = [
   {
     slug: 'mobile-ilk-seyahat',
     kicker: 'Mobile özel',
     title: 'İlk seyahatine 50 ₺ indirim',
-    summary: 'Uygulamadan aldığın ilk biletde 50 ₺ anında indirim.',
+    summary: 'Uygulamadan aldığın ilk bilette 50 ₺ anında indirim.',
     reward: '50 ₺',
     rewardNote: 'ilk bilette',
     artwork: 'ticket',
-    tier: 50,
     howItWorks: [
       'Uygulamadan yolcu hesabınla giriş yap.',
       'İlk seferini seç ve koltuğunu ayır.',
@@ -57,7 +64,6 @@ export const campaigns: Campaign[] = [
     reward: '%5',
     rewardNote: 'toplam tutarda',
     artwork: 'seats',
-    tier: 25,
     howItWorks: [
       'Aynı sefer için koltuk planından 3 koltuk seç.',
       'Biletleri tek ödeme işleminde tamamla.',
@@ -80,7 +86,6 @@ export const campaigns: Campaign[] = [
     reward: '75 ₺',
     rewardNote: 'her davet için',
     artwork: 'invite',
-    tier: 75,
     howItWorks: [
       'Hesabım ekranından davet bağlantını paylaş.',
       'Arkadaşın bu bağlantıyla kaydolup ilk biletini alsın.',
@@ -99,22 +104,8 @@ export const campaigns: Campaign[] = [
   },
 ];
 
+export const runningCampaigns = (day = today()) => (day <= CAMPAIGNS_END ? campaigns : []);
+
 export function findCampaign(slug: string): Campaign | undefined {
-  return campaigns.find((campaign) => campaign.slug === slug);
-}
-
-/**
- * The home reward ladder. Three milestones tied to how many journeys the
- * passenger has actually taken, so the bar fills from real ticket data rather
- * than a decorative value.
- */
-export const rewardTiers = [
-  { amount: 25, label: '1. yolculuk', trips: 1 },
-  { amount: 50, label: '3. yolculuk', trips: 3 },
-  { amount: 75, label: '5. yolculuk', trips: 5 },
-] as const;
-
-/** How many ladder steps `tripCount` completed journeys have passed. */
-export function tiersReached(tripCount: number): number {
-  return rewardTiers.filter((tier) => tripCount >= tier.trips).length;
+  return runningCampaigns().find((campaign) => campaign.slug === slug);
 }

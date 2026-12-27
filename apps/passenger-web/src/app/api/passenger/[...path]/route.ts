@@ -16,6 +16,9 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   if (!token) {
     return Response.json({ message: 'Oturum açmanız gerekiyor.' }, { status: 401 });
   }
+  if (path.some((segment) => segment === '.' || segment === '..')) {
+    return Response.json({ message: 'Endpoint bulunamadı.' }, { status: 404 });
+  }
 
   const headers = new Headers();
   headers.set('Authorization', `Bearer ${token}`);
@@ -28,7 +31,10 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     headers,
     body: hasBody ? await request.arrayBuffer() : undefined,
     cache: 'no-store',
-  });
+  }).catch(() => null);
+  if (!upstream) {
+    return Response.json({ message: 'İşlem şu anda tamamlanamıyor.' }, { status: 502 });
+  }
   const responseHeaders = new Headers();
   const upstreamContentType = upstream.headers.get('content-type');
   if (upstreamContentType) responseHeaders.set('Content-Type', upstreamContentType);

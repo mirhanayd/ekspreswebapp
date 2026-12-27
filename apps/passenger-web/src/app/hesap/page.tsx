@@ -1,14 +1,14 @@
-import { redirect } from 'next/navigation';
 import { AccountRows } from '@/components/AccountRows';
-import { getSessionUser } from '@/lib/session';
+import { runningCampaigns } from '@/lib/campaigns';
+import { requireSession } from '@/lib/session';
 import { initials } from '@/lib/session-format';
 
 export const metadata = { title: 'Hesabım' };
 export const dynamic = 'force-dynamic';
 
 export default async function AccountPage() {
-  const user = await getSessionUser();
-  if (!user) redirect('/login?returnTo=/hesap');
+  const user = await requireSession('/hesap');
+  const invite = runningCampaigns().find((campaign) => campaign.artwork === 'invite');
 
   return (
     <div className="screen-tab flex flex-col gap-4 px-4 pt-[18px]">
@@ -24,7 +24,9 @@ export default async function AccountPage() {
           <span className="truncate text-sm text-sk-mute">{user.email}</span>
         </span>
       </div>
-      <AccountRows />
+      <AccountRows
+        invite={invite ? { href: `/kampanyalar/${invite.slug}`, reward: invite.reward } : null}
+      />
       <p className="mx-1 mt-1 text-[13px] leading-snug text-sk-ink2">
         Biletlerin ve yolculuk geçmişin bu hesaba bağlıdır. Cihazını paylaşıyorsan işin bittiğinde
         çıkış yapmayı unutma.

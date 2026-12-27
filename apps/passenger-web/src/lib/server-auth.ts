@@ -25,7 +25,7 @@ export async function authenticateRequest(request: NextRequest, operation: 'logi
     const body = await readJsonBody(request);
     const user =
       operation === 'login'
-        ? await authService.login(body, undefined, clientAddress(request.headers))
+        ? await authService.login(body, 'passenger', clientAddress(request.headers))
         : await authService.register(body);
     const response = json({ authenticated: true });
     response.cookies.set(ACCESS_TOKEN_COOKIE, signAccessToken(user), {

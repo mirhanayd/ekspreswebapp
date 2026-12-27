@@ -39,15 +39,6 @@ async function currentSubscription() {
   return registration.pushManager.getSubscription();
 }
 
-export async function hasPushSubscription() {
-  if (!pushSupported() || Notification.permission !== 'granted') return false;
-  try {
-    return Boolean(await currentSubscription());
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Asks for permission (this must run from a tap), subscribes and stores the
  * subscription for the signed-in passenger. Returns the resulting permission.

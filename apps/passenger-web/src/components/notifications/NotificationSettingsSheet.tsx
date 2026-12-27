@@ -1,7 +1,7 @@
 'use client';
 
-import { BusFront, MapPin, Volume2, X } from 'lucide-react';
-import { BottomSheet } from '@/components/BottomSheet';
+import { BellRing, BusFront, MapPin, Volume2 } from 'lucide-react';
+import { BottomSheet, SheetHeader } from '@/components/BottomSheet';
 import { useNotifications } from './NotificationProvider';
 
 const ROWS = [
@@ -17,7 +17,16 @@ const ROWS = [
 
 /** İniş bildirimleri: 5 km, 1 km and sound/vibration switches, opened from account, ticket and tracking. */
 export function NotificationSettingsSheet() {
-  const { prefs, settings, closeSettings, setPref, permission } = useNotifications();
+  const {
+    prefs,
+    notifyAny,
+    settings,
+    closeSettings,
+    setPref,
+    saveFailed,
+    permission,
+    allowDevice,
+  } = useNotifications();
 
   const dot = (on: boolean) =>
     `absolute top-[17px] h-[18px] w-[18px] -ml-[9px] rounded-full border-[2.5px] transition-colors duration-300 ${
@@ -29,24 +38,26 @@ export function NotificationSettingsSheet() {
     }`;
 
   return (
-    <BottomSheet open={settings.open} onClose={closeSettings} label="İniş bildirimleri">
-      <div className="flex flex-col gap-4 px-5 pb-6 pt-[26px]">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex flex-col gap-1">
-            <h2 className="m-0 text-2xl font-extrabold">İniş bildirimleri</h2>
-            <span className="text-sm text-sk-ink2">
-              {settings.subtitle ?? 'İniş durağına yaklaşırken haber veririz'}
-            </span>
-          </div>
-          <button
-            type="button"
-            aria-label="Kapat"
-            onClick={closeSettings}
-            className="round-btn border-0 bg-sk-bg"
-          >
-            <X size={18} strokeWidth={2.6} aria-hidden />
-          </button>
-        </div>
+    <BottomSheet
+      open={settings.open}
+      onClose={closeSettings}
+      label="İniş bildirimleri"
+      footer={
+        <button
+          type="button"
+          onClick={closeSettings}
+          className="btn btn-dark h-14 w-full rounded-[18px]"
+        >
+          Tamam
+        </button>
+      }
+    >
+      <div className="flex flex-col gap-4 px-5 pb-3 pt-[26px]">
+        <SheetHeader
+          title="İniş bildirimleri"
+          note={settings.subtitle ?? 'İniş durağına yaklaşırken haber veririz'}
+          onClose={closeSettings}
+        />
 
         <div aria-hidden className="relative h-16 rounded-[18px] bg-[#F4F4F1] px-1">
           <span className="absolute left-[22px] right-10 top-6 h-1 rounded-sm bg-[#DCDCD6]" />
@@ -113,11 +124,34 @@ export function NotificationSettingsSheet() {
           })}
         </div>
 
+        {saveFailed ? (
+          <p
+            role="alert"
+            className="m-0 rounded-2xl bg-sk-tint px-4 py-3 text-[13px] font-semibold leading-snug text-sk-brandInk"
+          >
+            Değişiklik kaydedilemedi. Bağlantını kontrol edip tekrar dene.
+          </p>
+        ) : null}
+
+        {notifyAny && permission === 'default' ? (
+          <button
+            type="button"
+            onClick={allowDevice}
+            className="flex min-h-14 items-center gap-3 rounded-2xl border-0 bg-sk-tint px-4 py-2.5 text-left text-sk-brandInk"
+          >
+            <BellRing size={20} aria-hidden className="flex-none" />
+            <span className="flex flex-col gap-0.5">
+              <span className="text-[15px] font-extrabold">Telefon kilitliyken de haber ver</span>
+              <span className="text-[13px] leading-snug">Bunun için bildirimlere izin ver</span>
+            </span>
+          </button>
+        ) : null}
+
         {permission === 'denied' || permission === 'unsupported' ? (
           <p className="m-0 rounded-2xl bg-sk-tint px-4 py-3 text-[13px] leading-snug text-sk-brandInk">
             {permission === 'denied'
               ? 'Tarayıcı bildirimlerine izin verilmemiş. Uygulama açıkken uyarılar yine ekranın üstünde görünür; kilit ekranı için tarayıcı ayarlarından izin ver.'
-              : 'Bu cihaz kilit ekranı bildirimlerini desteklemiyor. Uygulama açıkken uyarılar ekranın üstünde görünür. iPhone’da önce uygulamayı ana ekrana ekle.'}
+              : 'Bu tarayıcı kilit ekranı bildirimlerini desteklemiyor. Uygulama açıkken uyarılar ekranın üstünde görünür. iPhone’da önce uygulamayı ana ekrana ekle.'}
           </p>
         ) : null}
 
@@ -134,14 +168,6 @@ export function NotificationSettingsSheet() {
             </span>
           </div>
         </div>
-
-        <button
-          type="button"
-          onClick={closeSettings}
-          className="btn btn-dark mt-1 h-14 w-full rounded-[18px]"
-        >
-          Tamam
-        </button>
       </div>
     </BottomSheet>
   );

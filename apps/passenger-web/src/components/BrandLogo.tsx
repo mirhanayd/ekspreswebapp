@@ -1,5 +1,4 @@
 import Image from 'next/image';
-import Link from 'next/link';
 
 /**
  * Company wordmark. The asset is trimmed and knocked out to alpha, so it sits
@@ -23,21 +22,5 @@ export function BrandMark({
       priority={priority}
       className={`h-auto ${className} ${tone === 'light' ? 'brightness-0 invert' : ''}`}
     />
-  );
-}
-
-export function BrandLink({
-  href = '/',
-  className = 'w-32',
-  tone = 'dark',
-}: {
-  href?: string;
-  className?: string;
-  tone?: 'dark' | 'light';
-}) {
-  return (
-    <Link href={href} aria-label="Siirt Kurtalan Ekspres ana sayfa" className="inline-flex">
-      <BrandMark className={className} tone={tone} priority />
-    </Link>
   );
 }

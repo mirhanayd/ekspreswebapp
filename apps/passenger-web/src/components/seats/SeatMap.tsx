@@ -20,6 +20,8 @@ const SEAT_W = 38;
 const SEAT_H = 32;
 const ROW_STEP = 36;
 const FIRST_ROW_Y = 85;
+/** Between the bus and the label of the picked seat; the rest of a narrow screen is its text. */
+const LABEL_GAP = 5;
 
 /** Column → x offset inside the bus: single seat, rear centre, aisle side, window side. */
 const COLUMN_X: Record<number, number> = { 1: 0, 2: 39, 3: 78, 4: 121 };
@@ -218,9 +220,15 @@ export function SeatMap({
 
       <div
         aria-hidden
-        className="pointer-events-none absolute z-[2] flex flex-col gap-px whitespace-nowrap rounded-xl bg-sk-dark px-[11px] py-[7px] text-white"
+        className="pointer-events-none absolute z-[2] flex flex-col gap-px whitespace-nowrap rounded-xl bg-sk-dark px-2 py-[7px] text-white min-[360px]:px-[9px]"
         style={{
-          left: pctX(selected ? (selected.side === 'L' ? BODY_X - 8 : BODY_X + BODY_W + 8) : 195),
+          left: pctX(
+            !selected
+              ? CANVAS_W / 2
+              : selected.side === 'L'
+                ? BODY_X - LABEL_GAP
+                : BODY_X + BODY_W + LABEL_GAP,
+          ),
           top: pctY(selected ? selected.y - 6 : 300),
           opacity: selected ? 1 : 0,
           transform: `translateX(${selected?.side === 'L' ? '-100%' : '0%'}) scale(${selected ? 1 : 0.6})`,
@@ -230,7 +238,9 @@ export function SeatMap({
           boxShadow: '0 10px 24px rgba(22,23,27,.25)',
         }}
       >
-        <span className="text-sm font-extrabold">Koltuk {selected?.seatNo}</span>
+        <span className="text-[13px] font-extrabold min-[360px]:text-sm">
+          Koltuk {selected?.seatNo}
+        </span>
         <span className="text-[11px] text-[#C9CCD3]">{selected?.kind}</span>
       </div>
     </div>

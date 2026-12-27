@@ -1,13 +1,11 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowRight, Check } from 'lucide-react';
+import { ArrowRight, Check, Info } from 'lucide-react';
+import { CampaignCard } from '@/components/CampaignCard';
 import { BackButton } from '@/components/nav/BackButton';
-import { CAMPAIGN_TONES } from '@/lib/campaign-tones';
-import { campaigns, campaignValidUntil, findCampaign } from '@/lib/campaigns';
+import { CAMPAIGN_NOTICE, campaignValidUntil, findCampaign } from '@/lib/campaigns';
 
-export function generateStaticParams() {
-  return campaigns.map((campaign) => ({ slug: campaign.slug }));
-}
+export const dynamic = 'force-dynamic';
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
@@ -30,23 +28,12 @@ export default async function CampaignDetailPage({
         <span className="text-lg font-extrabold">Kampanya</span>
       </header>
 
-      <div
-        className={`relative flex flex-col gap-3.5 overflow-hidden rounded-[26px] border p-5 ${CAMPAIGN_TONES[campaign.artwork]}`}
-      >
-        <span className="eyebrow !text-current opacity-85">{campaign.kicker}</span>
-        <span className="flex items-end justify-between gap-3">
-          <h1 className="m-0 max-w-[200px] text-[21px] font-extrabold leading-tight">
-            {campaign.title}
-          </h1>
-          <span className="flex flex-none flex-col items-end">
-            <span className="num text-[40px] leading-none text-[var(--accent)] [font-stretch:122%]">
-              {campaign.reward}
-            </span>
-            <span className="text-xs opacity-85">{campaign.rewardNote}</span>
-          </span>
-        </span>
-        <p className="m-0 text-sm leading-[1.45] opacity-90">{campaign.summary}</p>
-      </div>
+      <CampaignCard campaign={campaign} />
+
+      <p className="m-0 flex gap-3 rounded-[22px] bg-[#E9E9E5] px-4 py-3.5 text-sm leading-snug text-[#3F434B]">
+        <Info size={18} aria-hidden className="mt-px flex-none" />
+        {CAMPAIGN_NOTICE}
+      </p>
 
       <section className="surface p-5" aria-labelledby="nasil">
         <h2 id="nasil" className="m-0 text-lg font-extrabold">
@@ -82,7 +69,7 @@ export default async function CampaignDetailPage({
         </p>
       </section>
 
-      <Link href="/" data-nav="back" className="btn btn-brand no-underline">
+      <Link href="/" className="btn btn-brand no-underline">
         Sefer ara
         <ArrowRight size={18} strokeWidth={2.4} aria-hidden />
       </Link>

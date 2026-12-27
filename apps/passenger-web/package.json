@@ -8,21 +8,18 @@
     "start": "next start -p 3000",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "echo \"No unit tests for passenger-web yet\" && exit 0"
+    "test": "vitest run"
   },
   "dependencies": {
-    "@ekspres/contracts": "workspace:*",
     "@ekspres/database": "workspace:*",
     "@ekspres/ui": "workspace:*",
     "ably": "^1.2.50",
-    "date-fns": "^4.4.0",
     "lucide-react": "^1.30.0",
     "maplibre-gl": "^6.2.0",
     "next": "15.5.25",
     "qrcode": "1.5.4",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "react-map-gl": "^8.1.2"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@ekspres/eslint-config": "workspace:*",
@@ -35,6 +32,7 @@
     "eslint": "^8.57.0",
     "postcss": "^8.5.26",
     "tailwindcss": "^3.4.19",
-    "typescript": "^5.5.4"
+    "typescript": "^5.5.4",
+    "vitest": "^2.1.0"
   }
 }

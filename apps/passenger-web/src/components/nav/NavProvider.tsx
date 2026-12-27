@@ -1,6 +1,14 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 
 /** The four bottom-tab roots. Moving between them cross-fades instead of pushing. */
@@ -19,11 +27,17 @@ type NavApi = {
 
 const NavContext = createContext<NavApi | null>(null);
 const DEPTH_KEY = 'ske-nav-depth';
-// A navigation that never commits (offline, server error) must not freeze the old frame.
-const COMMIT_TIMEOUT_MS = 1500;
+/** A screen that takes longer than this gets a progress bar instead of a frozen old frame. */
+const SLOW_MS = 500;
+/** The bar of a navigation that never arrives goes away on its own. */
+const GIVE_UP_MS = 20_000;
 
 type TransitionDocument = Document & {
-  startViewTransition?: (update: () => Promise<void>) => { finished: Promise<void> };
+  startViewTransition?: (update: () => Promise<void>) => {
+    ready: Promise<void>;
+    finished: Promise<void>;
+    skipTransition: () => void;
+  };
 };
 
 function readDepth() {
@@ -51,20 +65,31 @@ export function NavProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const commit = useRef<(() => void) | null>(null);
+  const [slow, setSlow] = useState(false);
 
   useEffect(() => {
-    if (!commit.current) return;
-    const resolve = commit.current;
+    commit.current?.();
     commit.current = null;
-    // Two frames: let the new screen paint before the browser snapshots it.
-    requestAnimationFrame(() => requestAnimationFrame(resolve));
+    setSlow(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!slow) return;
+    const timer = window.setTimeout(() => setSlow(false), GIVE_UP_MS);
+    return () => window.clearTimeout(timer);
+  }, [slow]);
 
   const go = useCallback(
     (direction: Direction, navigate: () => void, targetPath: string | null) => {
+      if (targetPath === window.location.pathname) {
+        navigate();
+        return;
+      }
       const doc = document as TransitionDocument;
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (reduced || !doc.startViewTransition || targetPath === window.location.pathname) {
+      if (reduced || !doc.startViewTransition) {
+        const timer = window.setTimeout(() => setSlow(true), SLOW_MS);
+        commit.current = () => window.clearTimeout(timer);
         navigate();
         return;
       }
@@ -72,17 +97,25 @@ export function NavProvider({ children }: { children: React.ReactNode }) {
       const transition = doc.startViewTransition(
         () =>
           new Promise<void>((resolve) => {
-            const timer = window.setTimeout(resolve, COMMIT_TIMEOUT_MS);
+            const timer = window.setTimeout(() => {
+              // Let go of the old frame; the new screen then simply appears when it is there.
+              transition.skipTransition();
+              setSlow(true);
+              resolve();
+            }, SLOW_MS);
             commit.current = () => {
               window.clearTimeout(timer);
-              resolve();
+              // Two frames: let the new screen paint before the browser snapshots it.
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
             };
             navigate();
           }),
       );
-      void transition.finished.finally(() => {
-        delete doc.documentElement.dataset.nav;
-      });
+      // A transition that is let go, or that starts in a hidden tab, is no error.
+      transition.ready.catch(() => undefined);
+      void transition.finished
+        .catch(() => undefined)
+        .finally(() => delete doc.documentElement.dataset.nav);
     },
     [],
   );
@@ -101,7 +134,7 @@ export function NavProvider({ children }: { children: React.ReactNode }) {
       },
       back(fallback = '/') {
         if (readDepth() > 0) {
-          writeDepth(readDepth() - 1);
+          // The popstate listener below counts this step down.
           go('back', () => router.back(), null);
         } else {
           go('back', () => router.push(fallback), pathOf(fallback));
@@ -134,14 +167,21 @@ export function NavProvider({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener('click', onClick, true);
   }, [api]);
 
-  // The system back gesture changes history without us; keep the depth honest.
+  // Our own back button and the system gesture both end up here.
   useEffect(() => {
     const onPop = () => writeDepth(readDepth() - 1);
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  return <NavContext.Provider value={api}>{children}</NavContext.Provider>;
+  return (
+    <NavContext.Provider value={api}>
+      {slow ? (
+        <div role="progressbar" aria-label="Sayfa açılıyor" className="nav-progress" />
+      ) : null}
+      {children}
+    </NavContext.Provider>
+  );
 }
 
 export function useNav() {

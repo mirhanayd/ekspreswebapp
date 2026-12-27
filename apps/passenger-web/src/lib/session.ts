@@ -1,3 +1,5 @@
+import { redirect } from 'next/navigation';
+import { ServerError } from '@ekspres/database';
 import { getAccessToken } from './server-api';
 import { requirePassengerToken } from './server-auth';
 
@@ -9,5 +11,17 @@ export async function getSessionUser() {
     return await requirePassengerToken(token);
   } catch {
     return null;
+  }
+}
+
+/** The passenger of a page that needs one; everyone else signs in first and then comes back. */
+export async function requireSession(returnTo: string) {
+  try {
+    return await requirePassengerToken(await getAccessToken());
+  } catch (error) {
+    if (error instanceof ServerError && [401, 403].includes(error.status)) {
+      redirect(`/login?returnTo=${encodeURIComponent(returnTo)}`);
+    }
+    throw error;
   }
 }

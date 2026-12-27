@@ -1,11 +1,18 @@
 'use client';
 
 import Link from 'next/link';
-import { FormEvent, useId, useState } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { ArrowRight, Eye, EyeOff, LoaderCircle, TriangleAlert } from 'lucide-react';
-import { safeReturnTo } from '@/lib/auth';
+import { request } from '@/lib/request';
 
-export function AuthForm({ mode, returnTo }: { mode: 'login' | 'register'; returnTo?: string }) {
+export function AuthForm({
+  mode,
+  returnTo,
+}: {
+  mode: 'login' | 'register';
+  /** An address inside the app, already checked by the page. */
+  returnTo: string;
+}) {
   const uid = useId();
   const [fields, setFields] = useState({ firstName: '', lastName: '', email: '', password: '' });
   const [error, setError] = useState<string | null>(null);
@@ -19,15 +26,9 @@ export function AuthForm({ mode, returnTo }: { mode: 'login' | 'register'; retur
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`/api/auth/${mode}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(fields),
-      });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.message || 'İşlem tamamlanamadı.');
+      await request(`auth/${mode}`, 'POST', fields);
       // A full load, so the server-rendered shell and notification state pick up the new session.
-      window.location.replace(safeReturnTo(returnTo));
+      window.location.replace(returnTo);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'İşlem tamamlanamadı.');
       setLoading(false);
@@ -80,6 +81,9 @@ export function AuthForm({ mode, returnTo }: { mode: 'login' | 'register'; retur
           onChange={(event) => update('email', event.target.value)}
           required
           autoComplete="email"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           placeholder="ornek@email.com"
           className="field"
         />
@@ -135,10 +139,12 @@ export function AuthForm({ mode, returnTo }: { mode: 'login' | 'register'; retur
       <p className="m-0 text-center text-sm text-sk-ink2">
         {mode === 'login' ? 'Henüz hesabın yok mu?' : 'Zaten hesabın var mı?'}{' '}
         <Link
-          href={mode === 'login' ? '/register' : '/login'}
+          href={`${mode === 'login' ? '/register' : '/login'}${
+            returnTo === '/' ? '' : `?returnTo=${encodeURIComponent(returnTo)}`
+          }`}
           replace
           data-nav="replace"
-          className="font-extrabold text-sk-brandInk"
+          className="inline-block py-2 font-extrabold text-sk-brandInk"
         >
           {mode === 'login' ? 'Kayıt ol' : 'Giriş yap'}
         </Link>

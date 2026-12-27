@@ -282,6 +282,14 @@ export async function runServerlessTrackingJourney(baseURL) {
     assert.equal(bootstrap.latestPosition.longitude, 41.97);
     assert.equal(bootstrap.latestPosition.latitude, 37.93);
 
+    // An open map asks for the position alone; the route and the stops do not change.
+    const positionResponse = await context.get(`/api/tracking/tickets/${ticket.id}/position`);
+    assert.equal(positionResponse.status(), 200);
+    const { latestPosition, ...rest } = await positionResponse.json();
+    assert.equal(latestPosition.longitude, bootstrap.latestPosition.longitude);
+    assert.equal(latestPosition.recordedAt, bootstrap.latestPosition.recordedAt);
+    assert.deepEqual(rest, { status: bootstrap.trip.status });
+
     const tokenResponse = await context.post(`/api/tracking/tickets/${ticket.id}/token`);
     assert.equal(tokenResponse.status(), 200);
     const token = await tokenResponse.json();
@@ -306,6 +314,7 @@ export async function runServerlessTrackingJourney(baseURL) {
       (await outsider.get(`/api/tracking/tickets/${ticket.id}/bootstrap`)).status(),
       404,
     );
+    assert.equal((await outsider.get(`/api/tracking/tickets/${ticket.id}/position`)).status(), 404);
     assert.equal((await outsider.post(`/api/tracking/tickets/${ticket.id}/token`)).status(), 404);
     process.stdout.write(
       'PASS serverless tracking: entitlement → PostGIS latest snapshot → scoped managed token; legacy backend unavailable\n',
@@ -598,7 +607,7 @@ export async function runAlightingNotificationJourney(passengerURL, driverURL) {
     assert.equal(one.length, 1, 'the 1 km alert fires once');
     assert.equal(one[0].threshold, 1);
     assert.equal(one[0].title, '1 km kaldı, inişe hazırlan');
-    assert.equal(one[0].body, `Koltuk ${ticket.tripSeat.seatNo}’te eşyanı unutma.`);
+    assert.equal(one[0].body, `Koltuk ${ticket.tripSeat.seatNo} · Eşyalarını unutma.`);
     await acknowledge(one);
 
     await fix(0.5);
@@ -618,8 +627,10 @@ export async function runAlightingNotificationJourney(passengerURL, driverURL) {
           lastName: 'Outsider',
         },
       });
+      // `live` tells the app whether it has to keep asking: this passenger has no trip under way.
       assert.deepEqual(await (await outsider.get('/api/notifications/alighting')).json(), {
         banners: [],
+        live: false,
       });
     } finally {
       await outsider.dispose();

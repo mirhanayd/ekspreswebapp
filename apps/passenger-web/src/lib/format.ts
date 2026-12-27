@@ -1,37 +1,42 @@
+import { dayOf, daysBetween, TIME_ZONE, today } from './days';
+
 const TR = 'tr-TR';
+type Moment = string | Date;
 
-export function formatTime(value: string | Date): string {
-  return new Date(value).toLocaleTimeString(TR, { hour: '2-digit', minute: '2-digit' });
+const zoned = (options: Intl.DateTimeFormatOptions) => {
+  const formatter = new Intl.DateTimeFormat(TR, { timeZone: TIME_ZONE, ...options });
+  return (value: Moment) => formatter.format(new Date(value));
+};
+
+/** Every clock time in the app is the time in Türkiye, wherever the server or the phone is. */
+export const formatTime = zoned({ hour: '2-digit', minute: '2-digit' });
+/** "28 Aralık" */
+export const formatDayMonth = zoned({ day: 'numeric', month: 'long' });
+/** "28 Ara" */
+export const formatDayShort = zoned({ day: 'numeric', month: 'short' });
+/** "28 Aralık Pazartesi" */
+export const formatLongDate = zoned({ weekday: 'long', day: 'numeric', month: 'long' });
+/** "Pzt" */
+export const formatWeekday = zoned({ weekday: 'short' });
+/** "Ara" */
+export const formatMonth = zoned({ month: 'short' });
+/** "Aralık 2026" */
+export const formatMonthYear = zoned({ month: 'long', year: 'numeric' });
+
+const NEAR_DAYS: Record<number, string> = { [-1]: 'Dün', 0: 'Bugün', 1: 'Yarın' };
+
+/** "Bugün", "Yarın" or "Dün"; other days are named by their date: "28 Aralık", short "28 Ara". */
+export function formatNearDay(value: Moment, { now = today(), short = false } = {}): string {
+  return (
+    NEAR_DAYS[daysBetween(now, dayOf(value))] ??
+    (short ? formatDayShort(value) : formatDayMonth(value))
+  );
 }
 
-export function formatDayMonth(value: string | Date): string {
-  return new Date(value).toLocaleDateString(TR, { day: 'numeric', month: 'long' });
-}
-
-export function formatLongDate(value: string | Date): string {
-  return new Date(value).toLocaleDateString(TR, {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-  });
-}
-
-export function formatShortDate(value: string | Date): string {
-  return new Date(value).toLocaleDateString(TR, { day: '2-digit', month: '2-digit' });
-}
-
-export function formatDateTime(value: string | Date): string {
-  return new Date(value).toLocaleString(TR, {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
+/** 450 → "450 ₺", 275.5 → "275,50 ₺"; the sign never wraps to a line of its own. */
 export function formatPrice(value: number): string {
-  return `${value.toLocaleString(TR, { maximumFractionDigits: 2 })} ₺`;
+  const digits = Number.isInteger(value) ? 0 : 2;
+  return `${value.toLocaleString(TR, { minimumFractionDigits: digits, maximumFractionDigits: 2 })}\u00a0₺`;
 }
 
 export function formatMinorPrice(minor: number): string {
@@ -47,82 +52,21 @@ export function formatDuration(minutes: number): string {
   return rest ? `${hours} sa ${rest} dk` : `${hours} sa`;
 }
 
-export function minutesBetween(from: string | Date, to: string | Date): number {
+export function minutesBetween(from: Moment, to: Moment): number {
   return Math.round((new Date(to).getTime() - new Date(from).getTime()) / 60_000);
 }
 
-/** ISO `YYYY-MM-DD` for a day offset from today, in local time. */
-export function isoDate(offsetDays = 0): string {
-  const date = new Date();
-  date.setDate(date.getDate() + offsetDays);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
-    date.getDate(),
-  ).padStart(2, '0')}`;
-}
-
-export function dateFromIso(value: string): Date {
-  return new Date(`${value}T12:00:00`);
-}
-
 /**
- * Terminal names are long ("Diyarbakır Şehirlerarası Terminali"). Journey cards
- * lead with the settlement name and keep the full label as the caption.
+ * Terminal names are long ("Diyarbakır Şehirlerarası Terminali"), so tight places use the
+ * settlement name alone.
  */
 export function placeShortName(name: string): string {
   return name.trim().split(/\s+/)[0] || name;
 }
 
-/**
- * The reference journey block leads with a three-letter airport code, so it can
- * afford a very large type size. Turkish settlement names are far longer, so
- * the long ones step down one size rather than being cut off by an ellipsis.
- *
- * `panel` is the full-width route card; `card` is the narrower journey card.
- */
-export function placeCodeClass(name: string, scale: 'card' | 'panel' = 'card'): string {
-  const long = placeShortName(name).length > 8;
-  if (scale === 'panel') return long ? 'code-xl' : 'code-2xl';
-  return long ? 'code-lg' : 'code-xl';
-}
-
-export const tripStatusLabel: Record<string, string> = {
-  scheduled: 'Planlandı',
-  boarding: 'Biniş başladı',
-  in_transit: 'Yolda',
-  completed: 'Tamamlandı',
-  cancelled: 'İptal edildi',
-};
-
-export const ticketStatusLabel: Record<string, string> = {
-  active: 'Aktif',
-  used: 'Kullanıldı',
-  cancelled: 'İptal',
-  expired: 'Süresi doldu',
-};
-
 /** 7.2 → "7,2" (one decimal, Turkish comma). */
+/** Tenths matter close to the stop; further away they would only flicker. */
 export function formatKm(km: number): string {
-  return (Math.round(km * 10) / 10).toFixed(1).replace('.', ',');
-}
-
-/** Whole minutes to cover `km` at the app's planning speed of 54 km/h. */
-export function minutesForKm(km: number, speedKph = 54): number {
-  return Math.max(0, Math.ceil((km / speedKph) * 60));
-}
-
-/** 450 → "₺450". */
-export function formatTl(value: number): string {
-  return `₺${value.toLocaleString(TR, { maximumFractionDigits: 2 })}`;
-}
-
-/**
- * Trip times are stored as wall-clock values without a zone and read back as UTC,
- * so a browser must print them as UTC to show the same clock the server does.
- */
-export function formatStoredTime(value: string | Date): string {
-  return new Date(value).toLocaleTimeString(TR, {
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'UTC',
-  });
+  const tenths = Math.round(km * 10) / 10;
+  return tenths < 10 ? tenths.toFixed(1).replace('.', ',') : String(Math.round(km));
 }

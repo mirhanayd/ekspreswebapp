@@ -1,5 +1,8 @@
+import { redirect } from 'next/navigation';
 import { AuthForm } from '@/components/AuthForm';
 import { AuthShell } from '@/components/AuthShell';
+import { safeReturnTo } from '@/lib/auth';
+import { getSessionUser } from '@/lib/session';
 
 export const metadata = { title: 'Hesap oluştur' };
 
@@ -8,16 +11,17 @@ export default async function RegisterPage({
 }: {
   searchParams: Promise<{ returnTo?: string }>;
 }) {
-  const { returnTo } = await searchParams;
+  const returnTo = safeReturnTo((await searchParams).returnTo);
+  if (await getSessionUser()) redirect(returnTo);
   return (
     <AuthShell
       eyebrow="Yeni yolcu"
-      title="Hesabınızı oluşturun"
-      description="Seferlerinizi, biletlerinizi ve canlı takibi tek hesapta yönetin."
+      title="Hesabını oluştur"
+      description="Biletlerin, canlı takip ve iniş bildirimleri tek hesapta."
       highlights={[
-        'Biletleriniz hesabınızda saklanır',
-        'Koltuk seçimi saniyeler içinde',
-        'QR ile temassız biniş',
+        'Koltuğunu plandan kendin seç',
+        'Biletin satın alınca telefonunda',
+        'Otobüsünü haritada canlı izle',
       ]}
     >
       <AuthForm mode="register" returnTo={returnTo} />

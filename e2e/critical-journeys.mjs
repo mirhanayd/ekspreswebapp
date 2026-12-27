@@ -74,29 +74,26 @@ async function passengerJourney(browser) {
     await noPageOverflow(page);
 
     // The search card sits over the dark header: each stop opens a picker sheet, the arrows swap them.
-    await page.getByRole('button', { name: /Kalkış durağı/ }).click();
+    await page.getByRole('button', { name: /^Nereden/ }).click();
     await page
       .getByRole('dialog', { name: 'Kalkış durağı seç' })
       .getByRole('button', { name: 'Siirt Terminali' })
       .click();
-    await page.getByRole('button', { name: /Varış durağı/ }).click();
+    await page.getByRole('button', { name: /^Nereye/ }).click();
     await page
       .getByRole('dialog', { name: 'Varış durağı seç' })
       .getByRole('button', { name: 'Diyarbakır Şehirlerarası Terminali' })
       .click();
     await page.getByRole('button', { name: 'Kalkış ve varışı yer değiştir' }).click();
-    await visible(
-      page.getByRole('button', { name: /Kalkış durağı: Diyarbakır/ }),
-      'swapped origin',
-    );
+    await visible(page.getByRole('button', { name: /^Nereden Diyarbakır/ }), 'swapped origin');
     // The label flips mid-animation and the button ignores taps until the swap has settled.
     await page.waitForTimeout(300);
     await page.getByRole('button', { name: 'Kalkış ve varışı yer değiştir' }).click();
-    await visible(page.getByRole('button', { name: /Kalkış durağı: Siirt/ }), 'swapped back');
+    await visible(page.getByRole('button', { name: /^Nereden Siirt/ }), 'swapped back');
     await page.getByRole('button', { name: 'Sefer ara' }).click();
 
     await urlMatches(page, /\/search\?/);
-    const trip = page.getByRole('link', { name: /seferi/ }).first();
+    const trip = page.getByRole('link', { name: /Koltuk seç$/ }).first();
     await visible(trip, 'trip result');
     await noPageOverflow(page);
     await trip.click();
@@ -130,7 +127,7 @@ async function passengerJourney(browser) {
 
     await urlMatches(page, /\/tickets\/[^/]+\?yeni=1/);
     await visible(page.getByRole('img', { name: 'Bilet QR kodu' }), 'signed ticket QR');
-    await visible(page.getByText('Binişte okut'), 'boarding hint');
+    await visible(page.getByText('Binişte göster'), 'boarding hint');
     await noPageOverflow(page);
 
     // Notification settings open from the ticket and persist.
@@ -252,6 +249,7 @@ async function tripAdministrationJourney(browser) {
   const desk = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const phone = await browser.newContext({ viewport: browserUse.viewport });
   const page = await desk.newPage();
+  const mobile = await phone.newPage();
   const day = new Date(Date.now() + 5 * 86_400_000).toLocaleDateString('en-CA', {
     timeZone: 'Europe/Istanbul',
   });
@@ -279,7 +277,11 @@ async function tripAdministrationJourney(browser) {
     await visible(panel.getByText('275,50 ₺'), 'price of the new trip');
     await noPageOverflow(page);
 
-    // Passengers can buy it at once, at that price.
+    // Passengers find and buy it at once, at that price.
+    await mobile.goto(`http://127.0.0.1:3000/search?date=${day}`);
+    const offer = mobile.getByRole('link', { name: /Koltuk seç$/ }).filter({ hasText: '18:20' });
+    await visible(offer.getByText(/275,50\s₺/), 'new trip on sale');
+    await visible(offer.getByText('41 boş koltuk'), 'free seats of the new trip');
     const transport = await (
       await desk.request.get('http://127.0.0.1:3002/api/admin/transport')
     ).json();
@@ -311,18 +313,30 @@ async function tripAdministrationJourney(browser) {
       'reason in the history',
     );
 
-    const wallet = await (await phone.request.get('http://127.0.0.1:3000/api/tickets')).json();
-    assert.ok(
-      wallet.cancelled.some((item) => item.id === ticket.id),
-      'the passenger sees the ticket as cancelled',
+    // The passenger learns of it on the home screen, and the ticket no longer offers a code.
+    await mobile.goto('http://127.0.0.1:3000/');
+    const notice = mobile.getByRole('link', { name: /^İptal edildi.*18:20/ });
+    await visible(notice, 'cancelled trip on the home screen');
+    await notice.click();
+    await urlMatches(mobile, new RegExp(`/tickets/${ticket.id}$`));
+    await visible(mobile.getByText('Sefer iptal edildi'), 'cancellation on the ticket');
+    assert.equal(await mobile.getByRole('img', { name: 'Bilet QR kodu' }).count(), 0);
+    await noPageOverflow(mobile);
+    await mobile.goto(`http://127.0.0.1:3000/trips/${trip.id}/seats`);
+    await visible(
+      mobile.getByRole('heading', { name: 'Bu sefer iptal edildi' }),
+      'no seats are sold on a cancelled trip',
     );
     process.stdout.write(
-      'PASS trip administration: open a trip → sold at its price → time locked → cancel with a reason → ticket cancelled\n',
+      'PASS trip administration: open a trip → found and sold at its price → time locked → cancel with a reason → passenger sees it\n',
     );
   } catch (error) {
     await mkdir('test-results', { recursive: true });
     await page
       .screenshot({ path: 'test-results/trip-administration-failure.png', fullPage: true })
+      .catch(() => {});
+    await mobile
+      .screenshot({ path: 'test-results/cancelled-trip-failure.png', fullPage: true })
       .catch(() => {});
     throw error;
   } finally {

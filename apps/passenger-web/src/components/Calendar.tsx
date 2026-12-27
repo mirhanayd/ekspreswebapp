@@ -2,29 +2,10 @@
 
 import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { isoDate } from '@/lib/format';
+import { dayDate, monthGrid, monthOf, shiftMonth, today as currentDay } from '@/lib/days';
+import { formatLongDate, formatMonthYear } from '@/lib/format';
 
 const WEEKDAYS = ['Pt', 'Sa', 'Ça', 'Pe', 'Cu', 'Ct', 'Pz'];
-
-function toIso(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
-    date.getDate(),
-  ).padStart(2, '0')}`;
-}
-
-/** Monday-first grid for the month containing `cursor`. */
-function monthGrid(cursor: Date) {
-  const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
-  const lead = (first.getDay() + 6) % 7; // Sunday is 0, we want Monday first
-  const days = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0).getDate();
-
-  const cells: Array<Date | null> = Array.from({ length: lead }, () => null);
-  for (let day = 1; day <= days; day += 1) {
-    cells.push(new Date(cursor.getFullYear(), cursor.getMonth(), day));
-  }
-  while (cells.length % 7 !== 0) cells.push(null);
-  return cells;
-}
 
 /** The app's own calendar: a brand-red selected day, an ink ring on today, past days muted. */
 export function Calendar({
@@ -33,48 +14,35 @@ export function Calendar({
   monthsAhead = 6,
 }: {
   value: string;
-  onSelect: (iso: string) => void;
+  onSelect: (day: string) => void;
   monthsAhead?: number;
 }) {
-  const today = isoDate(0);
+  const today = currentDay();
   const selected = value || today;
-  const [cursor, setCursor] = useState(() => {
-    const [year, month] = selected.split('-').map(Number);
-    return new Date(year, (month || 1) - 1, 1);
-  });
-
-  const cells = useMemo(() => monthGrid(cursor), [cursor]);
-
-  const firstMonth = new Date();
-  firstMonth.setDate(1);
-  const lastMonth = new Date(firstMonth);
-  lastMonth.setMonth(lastMonth.getMonth() + monthsAhead);
-
-  const canGoBack = cursor > new Date(firstMonth.getFullYear(), firstMonth.getMonth(), 1);
-  const canGoForward = cursor < new Date(lastMonth.getFullYear(), lastMonth.getMonth(), 1);
-
-  const shift = (months: number) =>
-    setCursor((current) => new Date(current.getFullYear(), current.getMonth() + months, 1));
+  const [month, setMonth] = useState(() => monthOf(selected));
+  const cells = useMemo(() => monthGrid(month), [month]);
+  const firstMonth = monthOf(today);
+  const lastMonth = shiftMonth(firstMonth, monthsAhead);
 
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
         <button
           type="button"
-          onClick={() => shift(-1)}
-          disabled={!canGoBack}
+          onClick={() => setMonth(shiftMonth(month, -1))}
+          disabled={month <= firstMonth}
           aria-label="Önceki ay"
           className="round-btn border-0 bg-sk-bg disabled:opacity-35"
         >
           <ChevronLeft size={20} aria-hidden />
         </button>
         <p aria-live="polite" className="m-0 text-[17px] font-extrabold capitalize">
-          {cursor.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })}
+          {formatMonthYear(dayDate(`${month}-01`))}
         </p>
         <button
           type="button"
-          onClick={() => shift(1)}
-          disabled={!canGoForward}
+          onClick={() => setMonth(shiftMonth(month, 1))}
+          disabled={month >= lastMonth}
           aria-label="Sonraki ay"
           className="round-btn border-0 bg-sk-bg disabled:opacity-35"
         >
@@ -84,39 +52,37 @@ export function Calendar({
 
       <div className="mt-4 grid grid-cols-7 gap-1">
         {WEEKDAYS.map((day) => (
-          <span key={day} className="py-1 text-center text-[11px] font-bold uppercase text-sk-ink3">
+          <span
+            key={day}
+            aria-hidden
+            className="py-1 text-center text-[11px] font-bold uppercase text-sk-ink3"
+          >
             {day}
           </span>
         ))}
 
-        {cells.map((date, index) => {
-          if (!date) return <span key={`pad-${index}`} aria-hidden />;
-          const iso = toIso(date);
-          const isPast = iso < today;
-          const isSelected = iso === selected;
-          const isToday = iso === today;
+        {cells.map((day, index) => {
+          if (!day) return <span key={`pad-${index}`} aria-hidden />;
+          const isPast = day < today;
+          const isSelected = day === selected;
 
           return (
             <button
-              key={iso}
+              key={day}
               type="button"
               disabled={isPast}
               aria-pressed={isSelected}
-              aria-label={date.toLocaleDateString('tr-TR', {
-                weekday: 'long',
-                day: 'numeric',
-                month: 'long',
-              })}
-              onClick={() => onSelect(iso)}
+              aria-label={formatLongDate(dayDate(day))}
+              onClick={() => onSelect(day)}
               className={`num-md grid aspect-square place-items-center rounded-full border-0 text-[15px] transition-colors ${
                 isSelected
                   ? 'bg-sk-brand text-white'
                   : isPast
                     ? 'bg-transparent text-[#B9B9B3]'
                     : 'bg-transparent text-sk-ink hover:bg-sk-bg'
-              } ${isToday && !isSelected ? 'ring-1 ring-inset ring-sk-ink/30' : ''}`}
+              } ${day === today && !isSelected ? 'ring-1 ring-inset ring-sk-ink/30' : ''}`}
             >
-              {date.getDate()}
+              {Number(day.slice(8))}
             </button>
           );
         })}

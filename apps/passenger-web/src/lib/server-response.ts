@@ -22,7 +22,7 @@ export function errorResponse(error: unknown, operation: string) {
     );
   }
   const response = NextResponse.json(
-    { message: error.message, code: error.code },
+    { message: error.message, code: error.code, details: error.details },
     { status: error.status, headers: NO_STORE },
   );
   if (error.status === 401) response.cookies.delete(ACCESS_TOKEN_COOKIE);

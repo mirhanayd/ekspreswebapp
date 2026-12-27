@@ -1,26 +1,35 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { ArrowRight, TriangleAlert } from 'lucide-react';
 import { useNav } from '@/components/nav/NavProvider';
+import { formatMinorPrice } from '@/lib/format';
+import { request, type RequestError } from '@/lib/request';
 import { PaymentSheet, type Passenger } from './PaymentSheet';
 import { SeatMap, placeSeats, type SeatLayoutItem, type SeatStatus } from './SeatMap';
-import { formatMinorPrice } from '@/lib/format';
 
-type Seat = { id: string; seatNo: string; seatType: string; priceMinor: number; status: string };
+type Seat = { id: string; seatNo: string; priceMinor: number; status: string };
+type Hold = { holdId: string; seatNo: string; ttlSeconds: number };
 export type SeatMapData = {
-  tripId: string;
-  bus: { plateNumber: string; model: string };
-  seatLayout: { layout: string; items: SeatLayoutItem[] };
+  seatLayout: { items: SeatLayoutItem[] };
   seats: Seat[];
+  /** The seat this passenger is already holding on the trip. */
+  hold: Hold | null;
 };
 
-type Hold = { holdId: string; seatNo: string; expiresAt: string; ttlSeconds: number };
+/** Seats sell while the passenger looks at the plan, so it is read again this often. */
+const REFRESH_MS = 20_000;
+
+/** The deadline runs on this phone's own clock, which may show another time than the server's. */
+type LiveHold = Hold & { until: number };
+const withDeadline = (hold: Hold | null): LiveHold | null =>
+  hold && { ...hold, until: Date.now() + hold.ttlSeconds * 1000 };
 
 /**
- * Seat selection and payment for one trip. Holds, release, expiry and the order
- * and payment calls are the same server contracts as before; this component
- * only draws them: the plan, the selection bar and the payment sheet.
+ * Seat selection and payment for one trip: the plan, the selection bar and the payment sheet. The
+ * server owns every hold, price and ticket. This component keeps up with it and makes sure that a
+ * lost answer never costs the passenger their seat or a second payment.
  */
 export function SeatBooking({
   tripId,
@@ -36,136 +45,204 @@ export function SeatBooking({
   passenger: Passenger;
 }) {
   const nav = useNav();
-  const [seatMap, setSeatMap] = useState(initialData);
-  const [selectedSeat, setSelectedSeat] = useState<string | null>(null);
+  const router = useRouter();
+  const [seats, setSeats] = useState(initialData.seats);
+  const [hold, setHold] = useState(() => withDeadline(initialData.hold));
+  const [pending, setPending] = useState<string | null>(null);
   const [popSeat, setPopSeat] = useState<string | null>(null);
-  const [hold, setHold] = useState<Hold | null>(null);
-  const [countdown, setCountdown] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(initialData.hold?.ttlSeconds ?? 0);
   const [error, setError] = useState<string | null>(null);
   const [payOpen, setPayOpen] = useState(false);
+  /** A price that changed after the seat was held; it belongs to that hold only. */
+  const [quote, setQuote] = useState<{ holdId: string; totalMinor: number } | null>(null);
+  const order = useRef<{ holdId: string; id: string } | null>(null);
+  /** From the tap on "öde" until it failed; after a success the ticket screen takes over. */
+  const paying = useRef(false);
+  /** Counts the passenger's own changes, so an older reading of the plan never undoes one. */
+  const changes = useRef(0);
   const popTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => () => window.clearTimeout(popTimer.current), []);
 
+  const openTicket = useCallback(
+    // The seat plan makes no sense behind a bought ticket, so the ticket takes its place.
+    (ticketId: string) => nav.replace(`/tickets/${ticketId}?yeni=1`),
+    [nav],
+  );
+
+  const signIn = useCallback(() => {
+    nav.push(`/login?returnTo=${encodeURIComponent(`/trips/${tripId}/seats`)}`);
+  }, [nav, tripId]);
+
+  /** The ticket of an order whose payment answer never arrived, if there is one. */
+  const findTicket = useCallback(async (holdId: string) => {
+    if (order.current?.holdId !== holdId) return null;
+    const { ticket } = await request<{ ticket: { id: string } | null }>(
+      `checkout/order/${order.current.id}`,
+    );
+    return ticket?.id ?? null;
+  }, []);
+
+  /** The hold is gone: either it became a ticket without us hearing of it, or the time ran out. */
+  const settle = useCallback(
+    async (lost: LiveHold) => {
+      const ticketId = await findTicket(lost.holdId).catch(() => null);
+      if (ticketId) return openTicket(ticketId);
+      setPayOpen(false);
+      setError(`Koltuk ${lost.seatNo} için ayırma süresi doldu. Yeniden seçebilirsin.`);
+    },
+    [findTicket, openTicket],
+  );
+
   const refresh = useCallback(async () => {
+    const seen = changes.current;
     try {
-      const response = await fetch(`/api/seats/trip/${tripId}`);
-      if (response.ok) setSeatMap(await response.json());
+      const data = await request<SeatMapData>(`seats/trip/${tripId}`);
+      if (seen !== changes.current || paying.current) return;
+      setSeats(data.seats);
+      if (!hold) {
+        setHold(withDeadline(data.hold));
+      } else if (data.seats.find((seat) => seat.seatNo === hold.seatNo)?.status !== 'held') {
+        setHold(null);
+        await settle(hold);
+      }
     } catch {
-      // Retain the last authoritative seat snapshot when refresh is unavailable.
+      // The plan on screen stays; the server checks the seat again when it is picked.
     }
-  }, [tripId]);
+  }, [hold, settle, tripId]);
+  const latestRefresh = useRef(refresh);
+  latestRefresh.current = refresh;
 
   useEffect(() => {
-    if (!hold) {
-      setCountdown(0);
-      return;
-    }
-    const expiresAt = new Date(hold.expiresAt).getTime();
+    const look = () => {
+      if (document.visibilityState === 'visible') void latestRefresh.current();
+    };
+    const timer = window.setInterval(look, REFRESH_MS);
+    document.addEventListener('visibilitychange', look);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', look);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hold) return;
     const tick = () => {
-      const remaining = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
-      setCountdown(remaining);
-      if (!remaining) {
-        setHold(null);
-        setSelectedSeat(null);
-        setPayOpen(false);
-        setError('Koltuk ayırma süresi doldu. Lütfen yeniden seç.');
-        void refresh();
-      }
+      const left = Math.max(0, Math.ceil((hold.until - Date.now()) / 1000));
+      setSecondsLeft(left);
+      // A payment on its way decides for itself whether it was in time.
+      if (left || paying.current) return;
+      changes.current += 1;
+      setHold(null);
+      void settle(hold).then(() => latestRefresh.current());
     };
     tick();
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
-  }, [hold, refresh]);
+  }, [hold, settle]);
 
-  const release = useCallback(async () => {
-    if (!hold) return;
-    try {
-      await fetch(`/api/seats/hold/${hold.holdId}`, { method: 'DELETE' });
-    } catch {
-      // Releasing is best effort; the server expires abandoned holds safely.
-    }
-    setHold(null);
-    setSelectedSeat(null);
-    await refresh();
-  }, [hold, refresh]);
+  const mark = (seatNo: string, status: SeatStatus) =>
+    setSeats((current) =>
+      current.map((seat) => (seat.seatNo === seatNo ? { ...seat, status } : seat)),
+    );
 
   async function pick(seatNo: string) {
-    if (loading) return;
-    if (selectedSeat === seatNo) {
-      await release();
+    if (pending) return;
+    changes.current += 1;
+    setError(null);
+    const previous = hold;
+    const giveBack = async (old: LiveHold) => {
+      mark(old.seatNo, 'available');
+      // Best effort: a seat that is not given back returns to sale when its time is up.
+      await request(`seats/hold/${old.holdId}`, 'DELETE').catch(() => undefined);
+    };
+    if (previous?.seatNo === seatNo) {
+      setHold(null);
+      await giveBack(previous);
       return;
     }
-    const seat = seatMap.seats.find((item) => item.seatNo === seatNo);
-    if (!seat || seat.status !== 'available') return;
-    if (hold) await release();
-    setLoading(true);
-    setError(null);
+
+    setPending(seatNo);
     try {
-      const response = await fetch('/api/seats/hold', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tripId, seatNo }),
-      });
-      if (response.status === 401) {
-        nav.push(`/login?returnTo=${encodeURIComponent(`/trips/${tripId}/seats`)}`);
-        return;
-      }
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.message || 'Koltuk ayrılamadı.');
-      setHold(payload);
-      setSelectedSeat(seatNo);
+      // The new seat first: if somebody was faster, the passenger still has the old one.
+      const next = await request<Hold>('seats/hold', 'POST', { tripId, seatNo });
+      setHold(withDeadline(next));
+      mark(seatNo, 'held');
       setPopSeat(seatNo);
       window.clearTimeout(popTimer.current);
       popTimer.current = window.setTimeout(() => setPopSeat(null), 240);
-      await refresh();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Koltuk ayrılamadı.');
+      if (previous) await giveBack(previous);
+    } catch (cause) {
+      const { status, code, message } = cause as RequestError;
+      if (status === 401) return signIn();
+      setError(
+        code === 'SEAT_TAKEN'
+          ? `Koltuk ${seatNo} az önce başkası tarafından ayrıldı. Başka bir koltuk seç.`
+          : message,
+      );
+      if (code === 'SEAT_TAKEN') mark(seatNo, 'held');
+      // The server draws the page of a closed trip.
+      if (code === 'TRIP_CLOSED') router.refresh();
     } finally {
-      setLoading(false);
+      changes.current += 1;
+      setPending(null);
     }
   }
 
+  const selectedSeat = pending ?? hold?.seatNo ?? null;
+  const seat = seats.find((item) => item.seatNo === selectedSeat);
+  const free = seats.filter((item) => item.status === 'available');
+  const priceMinor =
+    quote && quote.holdId === hold?.holdId
+      ? quote.totalMinor
+      : (seat ?? free[0] ?? seats[0])?.priceMinor;
+
   async function pay(person: Passenger) {
-    if (!hold || !selectedSeat) throw new Error('Önce bir koltuk seç.');
-    const orderResponse = await fetch('/api/checkout/order', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    if (!hold) throw new Error('Önce bir koltuk seç.');
+    paying.current = true;
+    try {
+      const bought = await findTicket(hold.holdId);
+      if (bought) return bought;
+      const { id } = await request<{ id: string }>('checkout/order', 'POST', {
         tripId,
-        seatNo: selectedSeat,
+        seatNo: hold.seatNo,
         holdId: hold.holdId,
         passengerFirstName: person.firstName,
         passengerLastName: person.lastName,
         passengerPhone: person.phone || undefined,
         passengerEmail: person.email || undefined,
+        // A new key every time: a repeated one would bring back the details before the correction.
         idempotencyKey: crypto.randomUUID(),
-      }),
-    });
-    if (orderResponse.status === 401) {
-      nav.push(`/login?returnTo=${encodeURIComponent(`/trips/${tripId}/seats`)}`);
-      throw new Error('Oturumun sona erdi. Lütfen yeniden giriş yap.');
+        expectedTotalMinor: priceMinor,
+      });
+      order.current = { holdId: hold.holdId, id };
+      const { ticket } = await request<{ ticket: { id: string } }>(
+        `checkout/order/${id}/pay`,
+        'POST',
+      );
+      return ticket.id;
+    } catch (cause) {
+      paying.current = false;
+      const { status, code, details, message } = cause as RequestError;
+      if (status === 401) signIn();
+      if (code === 'TRIP_CLOSED') router.refresh();
+      if (code === 'PRICE_CHANGED' && typeof details?.totalMinor === 'number') {
+        setQuote({ holdId: hold.holdId, totalMinor: details.totalMinor });
+        throw new Error(`Bilet fiyatı ${formatMinorPrice(details.totalMinor)} oldu.`);
+      }
+      if (!status && order.current?.holdId === hold.holdId) {
+        throw new Error('Bağlantı koptu. Tekrar dene; ödeme alındıysa ikinci kez alınmaz.');
+      }
+      throw new Error(message);
     }
-    const order = await orderResponse.json();
-    if (!orderResponse.ok) throw new Error(order.message || 'Sipariş oluşturulamadı.');
-    const paymentResponse = await fetch(`/api/checkout/order/${order.id}/pay`, { method: 'POST' });
-    const payment = await paymentResponse.json();
-    if (!paymentResponse.ok) throw new Error(payment.message || 'Ödeme tamamlanamadı.');
-    return payment.ticket.id as string;
   }
 
-  const layout = placeSeats(seatMap.seatLayout?.items ?? []);
-  const kinds = new Map(layout.seats.map((seat) => [seat.seatNo, seat.kind]));
-  const selected = seatMap.seats.find((seat) => seat.seatNo === selectedSeat);
-  const price =
-    selected?.priceMinor ??
-    seatMap.seats.find((seat) => seat.status === 'available')?.priceMinor ??
-    0;
-  const free = seatMap.seats.filter((seat) => seat.status === 'available').length;
-  const countdownLabel = `${Math.floor(countdown / 60)}:${String(countdown % 60).padStart(2, '0')}`;
+  const kind = placeSeats(initialData.seatLayout?.items ?? []).seats.find(
+    (item) => item.seatNo === selectedSeat,
+  )?.kind;
+  const countdown = `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')}`;
   const statusOf = (seatNo: string): SeatStatus =>
-    (seatMap.seats.find((seat) => seat.seatNo === seatNo)?.status ?? 'blocked') as SeatStatus;
+    (seats.find((item) => item.seatNo === seatNo)?.status ?? 'blocked') as SeatStatus;
 
   return (
     <>
@@ -185,12 +262,12 @@ export function SeatBooking({
           <span aria-hidden className="h-3.5 w-4 rounded bg-sk-brand" />
           Seçimin
         </span>
-        <span className="ml-auto text-sk-ink2">{free} boş</span>
+        <span className="ml-auto text-sk-ink2">{free.length} boş</span>
       </div>
 
-      <div className="px-0 pb-[130px] pt-1" aria-label="Otobüs yerleşim planı" role="group">
+      <div className="px-0 pb-[150px] pt-1" aria-label="Otobüs yerleşim planı" role="group">
         <SeatMap
-          items={seatMap.seatLayout?.items ?? []}
+          items={initialData.seatLayout?.items ?? []}
           statusOf={statusOf}
           selectedSeat={selectedSeat}
           popSeat={popSeat}
@@ -213,27 +290,34 @@ export function SeatBooking({
         ) : null}
         <div className="flex items-center gap-[14px]">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate text-[13px] text-sk-ink2" aria-live="polite">
-              {loading
-                ? 'Koltuk ayrılıyor…'
+            <span className="text-[13px] leading-snug text-sk-ink2" aria-live="polite">
+              {pending
+                ? `Koltuk ${pending} ayrılıyor…`
                 : selectedSeat
-                  ? `Koltuk ${selectedSeat} · ${kinds.get(selectedSeat) ?? ''}`
-                  : 'Haritadan bir koltuk seç'}
+                  ? `Koltuk ${selectedSeat}${kind ? ` · ${kind}` : ''}`
+                  : free.length
+                    ? 'Haritadan bir koltuk seç'
+                    : 'Bu seferde boş koltuk kalmadı'}
             </span>
-            <span className="flex items-baseline gap-2">
-              <span className="text-2xl font-extrabold">{formatMinorPrice(price)}</span>
-              {hold ? (
-                <span className="text-xs font-bold text-sk-ink2">
-                  Ayırma süresi <span className="num-md">{countdownLabel}</span>
+            <span className="flex flex-wrap items-baseline gap-x-2">
+              {priceMinor === undefined ? null : (
+                <span className="text-2xl font-extrabold">{formatMinorPrice(priceMinor)}</span>
+              )}
+              {hold && !pending ? (
+                <span className="whitespace-nowrap text-xs font-bold text-sk-ink2">
+                  Ayırma süresi <span className="num-md">{countdown}</span>
                 </span>
               ) : null}
             </span>
           </div>
           <button
             type="button"
-            disabled={!hold || !selectedSeat}
-            onClick={() => setPayOpen(true)}
-            className={`btn h-14 text-base text-white ${hold && selectedSeat ? 'bg-sk-brand' : 'bg-[#B9BAB5]'}`}
+            disabled={!hold || Boolean(pending)}
+            onClick={() => {
+              setError(null);
+              setPayOpen(true);
+            }}
+            className="btn h-14 flex-none bg-sk-brand text-base text-white disabled:bg-[#B9BAB5]"
           >
             Devam et
             <ArrowRight size={18} strokeWidth={2.4} aria-hidden />
@@ -244,16 +328,14 @@ export function SeatBooking({
       <PaymentSheet
         open={payOpen}
         onClose={() => setPayOpen(false)}
-        summary={{
-          ...summary,
-          meta: `${summary.meta} · Koltuk ${selectedSeat ?? '–'}`,
-        }}
-        seatNo={selectedSeat ?? ''}
-        priceLabel={formatMinorPrice(price).replace(/^(.*) ₺$/, '₺$1')}
+        summary={{ ...summary, meta: `${summary.meta} · Koltuk ${hold?.seatNo ?? '–'}` }}
+        seatNo={hold?.seatNo ?? ''}
+        countdown={countdown}
+        priceLabel={priceMinor === undefined ? '' : formatMinorPrice(priceMinor)}
         stopName={stopName}
         initialPassenger={passenger}
         onPay={pay}
-        onDone={(ticketId) => nav.push(`/tickets/${ticketId}?yeni=1`)}
+        onDone={openTicket}
       />
     </>
   );
