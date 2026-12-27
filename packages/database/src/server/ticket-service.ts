@@ -3,16 +3,10 @@ import * as schema from '../schema/index.js';
 import { signJwtPayload } from './auth.js';
 import { serverDatabase } from './database.js';
 import { ServerError } from './errors.js';
+import { requireUuid as uuid } from './validation.js';
 
 const QR_TTL_SECONDS = 300;
 type Database = ReturnType<typeof serverDatabase>;
-
-function uuid(value: string, field: string) {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
-    throw new ServerError(400, `${field} geçerli bir UUID olmalıdır.`);
-  }
-  return value;
-}
 
 function safeTicket<T extends { qrTokenHash?: string | null }>(ticket: T) {
   const { qrTokenHash: _qrTokenHash, ...safe } = ticket;

@@ -3,6 +3,8 @@ import { and, eq, gt, sql } from 'drizzle-orm';
 import * as schema from '../schema/index.js';
 import { serverDatabase } from './database.js';
 import { ServerError } from './errors.js';
+import { assertTripOnSale, liveHold, lockTrip } from './trip-sales.js';
+import { requireUuid as uuid } from './validation.js';
 
 const ORDER_EXPIRY_SECONDS = 300;
 type Database = ReturnType<typeof serverDatabase>;
@@ -17,13 +19,6 @@ export type CheckoutOrderInput = {
   passengerEmail?: string;
   idempotencyKey?: string;
 };
-
-function uuid(value: string, field: string) {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
-    throw new ServerError(400, `${field} geçerli bir UUID olmalıdır.`);
-  }
-  return value;
-}
 
 function requiredText(value: unknown, field: string, maximum: number) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > maximum) {
@@ -94,6 +89,7 @@ export function createCheckoutService(database: () => Database = serverDatabase)
         });
         if (!requestedHold) throw new ServerError(404, 'Koltuk ayırma kaydı bulunamadı.');
 
+        assertTripOnSale(await lockTrip(tx, input.tripId));
         await tx.execute(
           sql`SELECT id FROM trip_seats WHERE id = ${requestedHold.tripSeatId} FOR UPDATE`,
         );
@@ -137,7 +133,20 @@ export function createCheckoutService(database: () => Database = serverDatabase)
             gt(schema.orders.expiresAt, now),
           ),
         });
-        if (activeOrder) return { state: 'existing' as const, order: activeOrder };
+        if (activeOrder) {
+          // A retry after a failed payment may carry corrected details; the ticket must show them.
+          const [order] = await tx
+            .update(schema.orders)
+            .set({
+              passengerFirstName: input.passengerFirstName,
+              passengerLastName: input.passengerLastName,
+              passengerPhone: input.passengerPhone ?? null,
+              passengerEmail: input.passengerEmail ?? null,
+            })
+            .where(eq(schema.orders.id, activeOrder.id))
+            .returning();
+          return { state: 'existing' as const, order };
+        }
 
         // Web orders do not choose a stop yet, so the passenger alights at the route end.
         const trip = await tx.query.trips.findFirst({
@@ -177,14 +186,11 @@ export function createCheckoutService(database: () => Database = serverDatabase)
       uuid(orderId, 'orderId');
       uuid(userId, 'userId');
       const result = await database().transaction(async (tx) => {
-        const locked = await tx.execute<{ id: string }>(sql`
-          SELECT id FROM orders WHERE id = ${orderId} AND user_id = ${userId} FOR UPDATE
-        `);
-        if (!locked.rows[0]) throw new ServerError(404, 'Sipariş bulunamadı.');
-
-        const order = await tx.query.orders.findFirst({
-          where: and(eq(schema.orders.id, orderId), eq(schema.orders.userId, userId)),
-        });
+        const ownOrder = and(eq(schema.orders.id, orderId), eq(schema.orders.userId, userId));
+        const requested = await tx.query.orders.findFirst({ where: ownOrder });
+        if (!requested) throw new ServerError(404, 'Sipariş bulunamadı.');
+        const trip = await lockTrip(tx, requested.tripId);
+        const [order] = await tx.select().from(schema.orders).where(ownOrder).for('update');
         if (!order) throw new ServerError(404, 'Sipariş bulunamadı.');
 
         const existingPayment = await tx.query.payments.findFirst({
@@ -200,6 +206,7 @@ export function createCheckoutService(database: () => Database = serverDatabase)
         if (order.status !== 'pending') {
           throw new ServerError(409, `Sipariş ödemeye uygun değil (${order.status}).`);
         }
+        assertTripOnSale(trip);
 
         const now = new Date();
         if (order.expiresAt <= now) {
@@ -225,6 +232,13 @@ export function createCheckoutService(database: () => Database = serverDatabase)
               .set({ status: 'expired', releasedAt: now })
               .where(eq(schema.seatHolds.id, activeHold.id));
           }
+          await tx.execute(sql`
+            UPDATE trip_seats AS seat SET status = 'available', version = seat.version + 1
+            WHERE seat.id = ${order.tripSeatId} AND seat.status = 'held' AND NOT EXISTS (
+              SELECT 1 FROM seat_holds AS live
+              WHERE live.trip_seat_id = seat.id AND ${liveHold('live', now)}
+            )
+          `);
           await tx
             .update(schema.orders)
             .set({ status: 'expired' })

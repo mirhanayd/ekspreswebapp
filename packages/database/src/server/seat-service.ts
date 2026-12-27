@@ -1,17 +1,14 @@
-import { and, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import * as schema from '../schema/index.js';
 import { serverDatabase } from './database.js';
 import { ServerError } from './errors.js';
+import { assertTripOnSale, liveHold, lockTrip, type Transaction } from './trip-sales.js';
+import { requireUuid as uuid } from './validation.js';
 
 const HOLD_TTL_SECONDS = 300;
+/** One account may reserve this many seats at a time, so it cannot take a whole bus off sale. */
+const MAX_LIVE_HOLDS = 5;
 type Database = ReturnType<typeof serverDatabase>;
-
-function uuid(value: string, field: string) {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
-    throw new ServerError(400, `${field} geçerli bir UUID olmalıdır.`);
-  }
-  return value;
-}
 
 export function validateSeatHoldInput(input: unknown) {
   if (!input || typeof input !== 'object') throw new ServerError(400, 'Geçersiz istek.');
@@ -32,10 +29,42 @@ function holdResponse(hold: { id: string; expiresAt: Date }, seatNo: string) {
   };
 }
 
+/**
+ * Puts seats back on sale when their hold ran out, including one a late payment left behind.
+ * The seats are locked before the second look, so a hold taken meanwhile is never undone.
+ */
+async function releaseStaleSeats(tx: Transaction, tripId: string, now: Date) {
+  const unheld = sql`seat.status = 'held' AND NOT EXISTS (
+    SELECT 1 FROM seat_holds AS live
+    WHERE live.trip_seat_id = seat.id AND ${liveHold('live', now)}
+  )`;
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    SELECT seat.id FROM trip_seats AS seat
+    WHERE seat.trip_id = ${tripId} AND ${unheld}
+    ORDER BY seat.id
+    FOR UPDATE
+  `);
+  if (!rows.length) return;
+  const seatIds = sql.join(
+    rows.map((row) => sql`${row.id}::uuid`),
+    sql`, `,
+  );
+  await tx.execute(sql`
+    UPDATE seat_holds SET status = 'expired', released_at = ${now}
+    WHERE trip_seat_id IN (${seatIds}) AND status = 'active' AND expires_at <= ${now}
+  `);
+  await tx.execute(sql`
+    UPDATE trip_seats AS seat SET status = 'available', version = seat.version + 1
+    WHERE seat.id IN (${seatIds}) AND ${unheld}
+  `);
+}
+
 export function createSeatService(database: () => Database = serverDatabase) {
   return {
-    async getSeatMap(tripId: string) {
+    /** The seats of a trip and, for a signed-in passenger, the seat they are already holding. */
+    async getSeatMap(tripId: string, userId?: string) {
       uuid(tripId, 'tripId');
+      if (userId) uuid(userId, 'userId');
       return database().transaction(async (tx) => {
         const trip = await tx.query.trips.findFirst({
           where: eq(schema.trips.id, tripId),
@@ -44,36 +73,40 @@ export function createSeatService(database: () => Database = serverDatabase) {
         if (!trip) throw new ServerError(404, 'Sefer bulunamadı.');
 
         const now = new Date();
-        await tx.execute(sql`
-          WITH expired AS (
-            UPDATE seat_holds AS hold
-            SET status = 'expired', released_at = ${now}
-            FROM trip_seats AS seat
-            WHERE hold.trip_seat_id = seat.id
-              AND seat.trip_id = ${tripId}
-              AND hold.status = 'active'
-              AND hold.expires_at <= ${now}
-            RETURNING hold.trip_seat_id
-          )
-          UPDATE trip_seats AS seat
-          SET status = 'available', version = seat.version + 1
-          WHERE seat.trip_id = ${tripId}
-            AND seat.status = 'held'
-            AND seat.id IN (SELECT trip_seat_id FROM expired)
-            AND NOT EXISTS (
-              SELECT 1 FROM seat_holds AS active
-              WHERE active.trip_seat_id = seat.id
-                AND active.status = 'active'
-                AND active.expires_at > ${now}
-            )
-        `);
+        await releaseStaleSeats(tx, tripId, now);
 
         const seats = await tx.query.tripSeats.findMany({
           where: eq(schema.tripSeats.tripId, tripId),
           orderBy: (seat, { asc }) => [asc(seat.seatNo)],
         });
+        const [held] = userId
+          ? await tx
+              .select({
+                id: schema.seatHolds.id,
+                expiresAt: schema.seatHolds.expiresAt,
+                seatNo: schema.tripSeats.seatNo,
+              })
+              .from(schema.seatHolds)
+              .innerJoin(schema.tripSeats, eq(schema.seatHolds.tripSeatId, schema.tripSeats.id))
+              .where(
+                and(
+                  eq(schema.tripSeats.tripId, tripId),
+                  eq(schema.seatHolds.userId, userId),
+                  eq(schema.seatHolds.status, 'active'),
+                  gt(schema.seatHolds.expiresAt, now),
+                ),
+              )
+              .orderBy(desc(schema.seatHolds.createdAt))
+              .limit(1)
+          : [];
         return JSON.parse(
-          JSON.stringify({ tripId, bus: trip.bus, seatLayout: trip.bus.seatLayout, seats }),
+          JSON.stringify({
+            tripId,
+            bus: trip.bus,
+            seatLayout: trip.bus.seatLayout,
+            seats,
+            hold: held ? holdResponse(held, held.seatNo) : null,
+          }),
         );
       });
     },
@@ -82,6 +115,11 @@ export function createSeatService(database: () => Database = serverDatabase) {
       const { tripId, seatNo } = validateSeatHoldInput(input);
       uuid(userId, 'userId');
       return database().transaction(async (tx) => {
+        // Serializes one passenger's holds, so parallel requests cannot slip past the limit.
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtextextended(${`seat-holds:${userId}`}, 0))`,
+        );
+        assertTripOnSale(await lockTrip(tx, tripId));
         const locked = await tx.execute<{ id: string; status: string; version: number }>(sql`
           SELECT id, status, version
           FROM trip_seats
@@ -112,7 +150,24 @@ export function createSeatService(database: () => Database = serverDatabase) {
         });
         if (active?.userId === userId) return holdResponse(active, seatNo);
         if (active || !['available', 'held'].includes(seat.status)) {
-          throw new ServerError(409, `Koltuk ${seatNo} uygun değil.`);
+          throw new ServerError(409, `Koltuk ${seatNo} uygun değil.`, 'SEAT_TAKEN');
+        }
+        const [{ held }] = await tx
+          .select({ held: count() })
+          .from(schema.seatHolds)
+          .where(
+            and(
+              eq(schema.seatHolds.userId, userId),
+              eq(schema.seatHolds.status, 'active'),
+              gt(schema.seatHolds.expiresAt, now),
+            ),
+          );
+        if (held >= MAX_LIVE_HOLDS) {
+          throw new ServerError(
+            409,
+            `Aynı anda en fazla ${MAX_LIVE_HOLDS} koltuk ayırabilirsin.`,
+            'HOLD_LIMIT',
+          );
         }
 
         const expiresAt = new Date(now.getTime() + HOLD_TTL_SECONDS * 1000);

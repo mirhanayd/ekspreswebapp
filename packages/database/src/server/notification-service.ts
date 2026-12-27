@@ -10,6 +10,7 @@ import {
 } from './alighting-notifications.js';
 import { serverDatabase } from './database.js';
 import { ServerError } from './errors.js';
+import { requireUuid as uuid } from './validation.js';
 
 type Database = ReturnType<typeof serverDatabase>;
 
@@ -24,13 +25,6 @@ export type InAppAlightingBanner = AlightingMessage & {
   tripId: string;
   threshold: AlightingThreshold;
 };
-
-function uuid(value: string, field: string) {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
-    throw new ServerError(400, `${field} geçerli bir UUID olmalıdır.`);
-  }
-  return value;
-}
 
 export function validatePreferencesInput(input: unknown): Partial<NotificationPreferences> {
   if (!input || typeof input !== 'object') throw new ServerError(400, 'Geçersiz istek.');

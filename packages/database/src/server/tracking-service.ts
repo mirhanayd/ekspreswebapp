@@ -3,6 +3,8 @@ import { and, eq, sql } from 'drizzle-orm';
 import * as schema from '../schema/index.js';
 import { serverDatabase } from './database.js';
 import { ServerError } from './errors.js';
+import { utcDate } from './operations-time.js';
+import { requireUuid as uuid } from './validation.js';
 
 const TRACKING_TOKEN_TTL_MS = 5 * 60 * 1000;
 const TRACKABLE_TRIP_STATUSES = new Set(['boarding', 'in_transit']);
@@ -29,13 +31,6 @@ export type ManagedRealtimeTokenRequest = {
   nonce: string;
   mac: string;
 };
-
-function uuid(value: string, field: string) {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
-    throw new ServerError(400, `${field} geçerli bir UUID olmalıdır.`);
-  }
-  return value;
-}
 
 export function managedTrackingChannel(tripId: string) {
   return `trip:${uuid(tripId, 'tripId')}:location`;
@@ -113,7 +108,10 @@ export function createTrackingService(database: () => Database = serverDatabase)
               with: {
                 origin: true,
                 destination: true,
-                stops: { with: { location: true } },
+                stops: {
+                  with: { location: true },
+                  orderBy: (stops, { asc }) => [asc(stops.stopOrder)],
+                },
               },
             },
           },
@@ -146,7 +144,7 @@ export function createTrackingService(database: () => Database = serverDatabase)
         latitude: number;
         speed_kph: number;
         heading_deg: number;
-        recorded_at: Date;
+        recorded_at: string;
         sequence: number;
         source: string;
       }>(sql`
@@ -168,7 +166,7 @@ export function createTrackingService(database: () => Database = serverDatabase)
             latitude: Number(latest.latitude),
             speedKph: Number(latest.speed_kph),
             headingDeg: Number(latest.heading_deg),
-            recordedAt: new Date(latest.recorded_at).toISOString(),
+            recordedAt: utcDate(latest.recorded_at).toISOString(),
             sequence: latest.sequence,
             source: latest.source,
           }

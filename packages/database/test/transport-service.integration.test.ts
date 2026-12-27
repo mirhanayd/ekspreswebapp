@@ -85,7 +85,7 @@ describe('serverless transport queries against PostgreSQL', () => {
     }
   });
 
-  it('filters trips in SQL by UTC date and route endpoints', async () => {
+  it('filters trips in SQL by calendar day and route endpoints', async () => {
     const results = await service.getTrips({
       date: '2035-01-15',
       originId,
