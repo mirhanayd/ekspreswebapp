@@ -202,7 +202,7 @@ export function createSeatService(database: () => Database = serverDatabase) {
         if (!hold) throw new ServerError(404, 'Koltuk ayırma kaydı bulunamadı.');
         if (['released', 'expired'].includes(hold.status)) return { released: true };
         if (hold.status !== 'active') {
-          throw new ServerError(409, `Koltuk ayırma kaydı serbest bırakılamaz (${hold.status}).`);
+          throw new ServerError(409, 'Satın alınan koltuk serbest bırakılamaz.');
         }
 
         const now = new Date();

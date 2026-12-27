@@ -1,8 +1,9 @@
-import { and, asc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import * as schema from '../schema/index.js';
 import { serverDatabase } from './database.js';
 import { ServerError } from './errors.js';
 import { operationsDay, operationsInstant, shiftOperationsDay } from './operations-time.js';
+import { assertFree } from './trip-planning.js';
 import { SELLABLE_TRIP_STATUSES, type Transaction } from './trip-sales.js';
 import { isUuid } from './validation.js';
 
@@ -82,36 +83,6 @@ async function routeDurationMs(tx: Transaction, routeId: string) {
   return minutes * MINUTE_MS;
 }
 
-/** Same lock as driver assignment, so two administrators cannot plan one bus twice at once. */
-async function assertBusFree(
-  tx: Transaction,
-  busId: string,
-  departureTime: Date,
-  arrivalTime: Date,
-  exceptTripId?: string,
-) {
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`bus:${busId}`}, 0))`);
-  const [conflict] = await tx
-    .select({ id: schema.trips.id })
-    .from(schema.trips)
-    .where(
-      and(
-        eq(schema.trips.busId, busId),
-        exceptTripId ? ne(schema.trips.id, exceptTripId) : undefined,
-        notInArray(schema.trips.status, ['completed', 'cancelled']),
-        sql`${schema.trips.departureTime} < ${arrivalTime}`,
-        sql`${schema.trips.arrivalTime} > ${departureTime}`,
-      ),
-    )
-    .limit(1);
-  if (conflict) {
-    throw new ServerError(409, 'Araç bu saatlerde başka bir seferde.', 'TRIP_OVERLAP', {
-      conflictTripId: conflict.id,
-      kind: 'vehicle',
-    });
-  }
-}
-
 async function lockForChange(tx: Transaction, tripId: string) {
   const [trip] = await tx
     .select()
@@ -120,6 +91,13 @@ async function lockForChange(tx: Transaction, tripId: string) {
     .for('update');
   if (!trip) throw new ServerError(404, 'Sefer bulunamadı.');
   return trip;
+}
+
+/** In the same order as a seat plan that puts expired holds back on sale, so neither blocks. */
+function lockSeats(tx: Transaction, tripId: string) {
+  return tx.execute(sql`
+    SELECT id FROM trip_seats WHERE trip_id = ${tripId} ORDER BY id FOR UPDATE
+  `);
 }
 
 /** Opens, changes and closes trips. Every change is written to the audit log with its author. */
@@ -148,7 +126,7 @@ export function createTripAdminService(database: () => Database = serverDatabase
         const arrivalTime = new Date(
           departureTime.getTime() + (await routeDurationMs(tx, routeId)),
         );
-        await assertBusFree(tx, busId, departureTime, arrivalTime);
+        await assertFree(tx, 'vehicle', busId, { departureTime, arrivalTime });
 
         const [trip] = await tx
           .insert(schema.trips)
@@ -247,14 +225,16 @@ export function createTripAdminService(database: () => Database = serverDatabase
           before.departureTime = trip.departureTime.toISOString();
           after.departureTime = departureTime.toISOString();
         }
+        const planned = { ...trip, ...change };
         if (change.busId || change.departureTime) {
-          await assertBusFree(
-            tx,
-            change.busId ?? trip.busId,
-            change.departureTime ?? trip.departureTime,
-            change.arrivalTime ?? trip.arrivalTime,
-            tripId,
-          );
+          await assertFree(tx, 'vehicle', planned.busId, planned);
+        }
+        if (change.departureTime) {
+          const [assigned] = await tx
+            .select({ driverId: schema.tripDrivers.driverId })
+            .from(schema.tripDrivers)
+            .where(eq(schema.tripDrivers.tripId, tripId));
+          if (assigned) await assertFree(tx, 'driver', assigned.driverId, planned);
         }
         if (price !== undefined && price !== trip.basePrice) {
           change.basePrice = price;
@@ -262,6 +242,7 @@ export function createTripAdminService(database: () => Database = serverDatabase
           after.price = String(price);
           // Sold seats keep what was paid. An order already confirmed keeps its own total, and
           // checkout refuses a new one that was started at the old price.
+          await lockSeats(tx, tripId);
           await tx
             .update(schema.tripSeats)
             .set({ priceMinor: Math.round(price * 100) })
@@ -325,6 +306,7 @@ export function createTripAdminService(database: () => Database = serverDatabase
           .set({ status: 'cancelled', cancelledAt: now })
           .where(and(eq(schema.tickets.tripId, tripId), ne(schema.tickets.status, 'cancelled')))
           .returning({ id: schema.tickets.id });
+        await lockSeats(tx, tripId);
         await tx
           .update(schema.tripSeats)
           .set({ status: 'available', version: sql`${schema.tripSeats.version} + 1` })

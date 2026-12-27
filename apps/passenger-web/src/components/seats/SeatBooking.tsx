@@ -226,6 +226,11 @@ export function SeatBooking({
       const { status, code, details, message } = cause as RequestError;
       if (status === 401) signIn();
       if (code === 'TRIP_CLOSED') router.refresh();
+      if (code === 'HOLD_ENDED') {
+        // Given back in another tab, or too late: the plan shows it before the clock runs out.
+        setHold(null);
+        void settle(hold).then(() => latestRefresh.current());
+      }
       if (code === 'PRICE_CHANGED' && typeof details?.totalMinor === 'number') {
         setQuote({ holdId: hold.holdId, totalMinor: details.totalMinor });
         throw new Error(`Bilet fiyatı ${formatMinorPrice(details.totalMinor)} oldu.`);

@@ -91,6 +91,30 @@ describe('booking rules against PostgreSQL', () => {
     expect(await seatStatus(tripId, '3')).toBe('available');
   });
 
+  it('pays while the same passenger corrects the order in another tab', async () => {
+    const tripId = await world.trip();
+    const attempts = await Promise.all(
+      ['1', '2', '3', '4', '5'].map(async (seatNo) => {
+        const { holdId } = await seats.createHold({ tripId, seatNo }, world.userId);
+        const order = await checkout.createOrder(orderInput(tripId, seatNo, holdId), world.userId);
+        return { seatNo, holdId, orderId: order.id };
+      }),
+    );
+    // Both touch the order and its seat; taken in opposite order they would lock each other out.
+    const results = await Promise.allSettled(
+      attempts.flatMap(({ seatNo, holdId, orderId }) => [
+        checkout.processPayment(orderId, world.userId),
+        checkout.createOrder(orderInput(tripId, seatNo, holdId), world.userId),
+        checkout.createOrder(orderInput(tripId, seatNo, holdId), world.userId),
+      ]),
+    );
+    const refused = results.flatMap((result) =>
+      result.status === 'rejected' ? [(result.reason as { status?: number }).status] : [],
+    );
+    expect(refused.every((status) => status === 409)).toBe(true);
+    for (const { seatNo } of attempts) expect(await seatStatus(tripId, seatNo)).toBe('purchased');
+  });
+
   it('does not sell a ticket when the trip is cancelled between the hold and the payment', async () => {
     const tripId = await world.trip();
     const hold = await seats.createHold({ tripId, seatNo: '3' }, world.userId);

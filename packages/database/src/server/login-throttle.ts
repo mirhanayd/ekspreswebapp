@@ -28,6 +28,10 @@ function hashed(kind: string, value: string) {
   return `${kind}:${createHmac('sha256', secret).update(`${kind}|${value}`).digest('base64url')}`;
 }
 
+function unavailable(error: unknown) {
+  console.error('Login throttle unavailable', (error as { code?: string }).code ?? '');
+}
+
 /**
  * Slows down password guessing. An attempt is counted before the password is checked, so guesses
  * sent at the same moment cannot slip past the limit together, and a correct password gives the
@@ -60,7 +64,7 @@ export function createLoginThrottle(database: () => Database) {
       try {
         blocked = await count(account, address);
       } catch (error) {
-        console.error('Login throttle unavailable', (error as { code?: string }).code ?? '');
+        unavailable(error);
         return { succeeded: async () => undefined };
       }
       if (blocked) {
@@ -74,16 +78,20 @@ export function createLoginThrottle(database: () => Database) {
       }
       return {
         async succeeded() {
-          await database()
-            .delete(authThrottle)
-            .where(
-              sql`${eq(authThrottle.key, account)} OR ${authThrottle.windowStartedAt} < now() - interval '1 day'`,
-            );
-          if (address) {
+          try {
             await database()
-              .update(authThrottle)
-              .set({ attempts: sql`greatest(${authThrottle.attempts} - 1, 0)` })
-              .where(eq(authThrottle.key, address));
+              .delete(authThrottle)
+              .where(
+                sql`${eq(authThrottle.key, account)} OR ${authThrottle.windowStartedAt} < now() - interval '1 day'`,
+              );
+            if (address) {
+              await database()
+                .update(authThrottle)
+                .set({ attempts: sql`greatest(${authThrottle.attempts} - 1, 0)` })
+                .where(eq(authThrottle.key, address));
+            }
+          } catch (error) {
+            unavailable(error);
           }
         },
       };

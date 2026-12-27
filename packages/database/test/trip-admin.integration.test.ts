@@ -167,6 +167,25 @@ describe('trip administration against PostgreSQL', () => {
     await expect(admin.updateTrip(world.adminId, id, {})).rejects.toMatchObject({ status: 422 });
   });
 
+  it('does not move a trip onto another one of the same driver', async () => {
+    const drivers = createDriverAdminService(() => client.db);
+    const morning = await create({ time: '10:00' });
+    const evening = await create({ time: '18:15', busId: await world.bus() });
+    for (const id of [morning, evening]) await drivers.assign(world.adminId, id, world.driverId);
+
+    await expect(
+      admin.updateTrip(world.adminId, morning, { day: tomorrow, time: '18:30' }),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: 'TRIP_OVERLAP',
+      details: { conflictTripId: evening, kind: 'driver' },
+    });
+    expect((await tripRow(morning))?.departureTime.toISOString()).toBe(`${tomorrow}T07:00:00.000Z`);
+    await expect(
+      admin.updateTrip(world.adminId, morning, { day: tomorrow, time: '12:00' }),
+    ).resolves.toMatchObject({ unchanged: false });
+  });
+
   it('puts another bus on a trip that already has passengers, if every seat exists on it', async () => {
     const id = await create();
     await world.ticket(id, '3');
@@ -238,6 +257,28 @@ describe('trip administration against PostgreSQL', () => {
       where: and(eq(schema.tickets.tripId, id), eq(schema.tickets.status, 'active')),
     });
     expect(live).toEqual([]);
+  });
+
+  it('cancels and reprices trips while passengers look at seats whose hold ran out', async () => {
+    const plan = Array.from({ length: 41 }, (_, index) => String(index + 1));
+    const busId = await world.bus(plan);
+    const results = await Promise.allSettled(
+      ['06:00', '09:00', '12:00', '15:00'].map(async (time, index) => {
+        const id = await create({ time, busId });
+        // Left behind by holds that ran out; whoever opens the plan next puts the seats on sale.
+        await client.db
+          .update(schema.tripSeats)
+          .set({ status: 'held' })
+          .where(eq(schema.tripSeats.tripId, id));
+        await Promise.all([
+          index % 2
+            ? admin.cancelTrip(world.adminId, id, { reason: 'Hava koşulları' })
+            : admin.updateTrip(world.adminId, id, { price: 300 }),
+          ...plan.slice(0, 4).map(() => seats.getSeatMap(id)),
+        ]);
+      }),
+    );
+    expect(results.map((result) => result.status)).toEqual(Array(4).fill('fulfilled'));
   });
 
   it('refuses to cancel a trip that is under way or over', async () => {

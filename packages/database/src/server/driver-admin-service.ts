@@ -1,9 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import * as bcrypt from 'bcryptjs';
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import * as schema from '../schema/index.js';
+import { assertEmailFree } from './auth-service.js';
 import { serverDatabase } from './database.js';
 import { ServerError } from './errors.js';
+import { assertFree } from './trip-planning.js';
 import { isUuid } from './validation.js';
 
 type Database = ReturnType<typeof serverDatabase>;
@@ -70,6 +72,7 @@ export function createDriverAdminService(database: () => Database = serverDataba
 
     async createDriverAccount(adminId: string, input: unknown) {
       const value = driverInput(input);
+      await assertEmailFree(database(), value.email);
       const temporaryPassword = createTemporaryPassword();
       const passwordHash = await bcrypt.hash(temporaryPassword, 12);
       return database().transaction(async (tx) => {
@@ -199,13 +202,6 @@ export function createDriverAdminService(database: () => Database = serverDataba
         if (!trip) throw new ServerError(404, 'Sefer bulunamadı.');
         if (trip.status === 'completed' || trip.status === 'cancelled')
           throw new ServerError(409, 'Tamamlanmış veya iptal sefer değiştirilemez.');
-        // Stable lock order serializes concurrent assignments for the same bus or driver.
-        await tx.execute(
-          sql`SELECT pg_advisory_xact_lock(hashtextextended(${`bus:${trip.busId}`}, 0))`,
-        );
-        await tx.execute(
-          sql`SELECT pg_advisory_xact_lock(hashtextextended(${`driver:${driverId}`}, 0))`,
-        );
         const [driver] = await tx
           .select({ id: schema.users.id })
           .from(schema.users)
@@ -219,33 +215,8 @@ export function createDriverAdminService(database: () => Database = serverDataba
           .limit(1);
         if (!driver) throw new ServerError(404, 'Aktif şoför bulunamadı.');
 
-        const overlap = and(
-          ne(schema.trips.id, tripId),
-          sql`${schema.trips.status} NOT IN ('completed', 'cancelled')`,
-          sql`${schema.trips.departureTime} < ${trip.arrivalTime}`,
-          sql`${schema.trips.arrivalTime} > ${trip.departureTime}`,
-        );
-        const [busConflict] = await tx
-          .select({ id: schema.trips.id })
-          .from(schema.trips)
-          .where(and(overlap, eq(schema.trips.busId, trip.busId)))
-          .limit(1);
-        if (busConflict && !override)
-          throw new ServerError(409, 'Araç aynı saatlerde başka bir seferde.', 'TRIP_OVERLAP', {
-            conflictTripId: busConflict.id,
-            kind: 'vehicle',
-          });
-        const [driverConflict] = await tx
-          .select({ id: schema.trips.id })
-          .from(schema.tripDrivers)
-          .innerJoin(schema.trips, eq(schema.tripDrivers.tripId, schema.trips.id))
-          .where(and(overlap, eq(schema.tripDrivers.driverId, driverId)))
-          .limit(1);
-        if (driverConflict && !override)
-          throw new ServerError(409, 'Şoför aynı saatlerde başka bir seferde.', 'TRIP_OVERLAP', {
-            conflictTripId: driverConflict.id,
-            kind: 'driver',
-          });
+        await assertFree(tx, 'vehicle', trip.busId, trip, override);
+        await assertFree(tx, 'driver', driverId, trip, override);
 
         const [previous] = await tx
           .select({ driverId: schema.tripDrivers.driverId })

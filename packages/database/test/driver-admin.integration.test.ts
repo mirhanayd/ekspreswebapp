@@ -112,6 +112,23 @@ describe('driver administration against isolated PostgreSQL', () => {
     await expect(service.createDriverAccount(adminId, firstInput)).rejects.toMatchObject({
       status: 409,
     });
+    // An account from before addresses were stored in lower case is the same address.
+    const [older] = await client.db
+      .insert(users)
+      .values({
+        email: `Older-${randomUUID()}@Example.test`,
+        passwordHash: 'test-only',
+        firstName: 'Older',
+        lastName: 'Account',
+        role: 'passenger',
+      })
+      .returning();
+    driverIds.push(older!.id);
+    await expect(
+      service.createDriverAccount(adminId, { ...input('Older'), email: older!.email }),
+    ).rejects.toMatchObject({ status: 409 });
+    driverIds.pop();
+    await client.db.delete(users).where(eq(users.id, older!.id));
     const auth = createAuthService(() => client.db);
     const principal = await auth.login(
       { email: firstInput.email, password: first.temporaryPassword },

@@ -71,6 +71,16 @@ function passwordRule(role: UserRole) {
   return `Şifre en az ${MIN_PASSWORD_LENGTH[role]}, en çok ${MAX_PASSWORD_BYTES} karakter olmalı.`;
 }
 
+/** Older accounts may hold the same address in another letter case, which no constraint sees. */
+export async function assertEmailFree(database: Database, email: string) {
+  const [taken] = await database
+    .select({ id: users.id })
+    .from(users)
+    .where(sql`lower(${users.email}) = lower(${email})`)
+    .limit(1);
+  if (taken) throw new ServerError(409, 'Bu e-posta zaten kullanımda.');
+}
+
 let unknownUserHash: Promise<string> | undefined;
 /** Checked when no account matches, so the answer takes as long as for a wrong password. */
 function hashForNobody() {
@@ -136,13 +146,7 @@ export function createAuthService(database: () => Database = serverDatabase) {
 
     async register(body: unknown) {
       const input = validateAuthInput(body, true);
-      // Older accounts may hold the same address in another letter case.
-      const [taken] = await database()
-        .select({ id: users.id })
-        .from(users)
-        .where(sql`lower(${users.email}) = ${input.email}`)
-        .limit(1);
-      if (taken) throw new ServerError(409, 'Bu e-posta zaten kullanımda.');
+      await assertEmailFree(database(), input.email);
       const passwordHash = await bcrypt.hash(input.password, 10);
       // The unique email constraint, not the check above, arbitrates concurrent requests.
       const [user] = await database()

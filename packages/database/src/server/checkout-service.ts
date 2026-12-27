@@ -22,6 +22,14 @@ export type CheckoutOrderInput = {
   expectedTotalMinor?: number;
 };
 
+/** The seat is no longer the passenger's: too late, or given back in another tab. */
+const holdEnded = () =>
+  new ServerError(
+    409,
+    'Koltuğun ayrılma süresi doldu. Yeniden koltuk seçmek gerekiyor.',
+    'HOLD_ENDED',
+  );
+
 function requiredText(value: unknown, field: string, maximum: number) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > maximum) {
     throw new ServerError(400, `${field} geçersizdir.`);
@@ -95,6 +103,14 @@ export function createCheckoutService(database: () => Database = serverDatabase)
         if (!requestedHold) throw new ServerError(404, 'Koltuk ayırma kaydı bulunamadı.');
 
         assertTripOnSale(await lockTrip(tx, input.tripId));
+        // A payment in another tab locks the order before its seat, so this has to do the same.
+        await tx.execute(sql`
+          SELECT id FROM orders
+          WHERE user_id = ${userId} AND trip_seat_id = ${requestedHold.tripSeatId}
+            AND status = 'pending'
+          ORDER BY id
+          FOR UPDATE
+        `);
         await tx.execute(
           sql`SELECT id FROM trip_seats WHERE id = ${requestedHold.tripSeatId} FOR UPDATE`,
         );
@@ -103,9 +119,13 @@ export function createCheckoutService(database: () => Database = serverDatabase)
           with: { tripSeat: true },
         });
         if (!hold) throw new ServerError(404, 'Koltuk ayırma kaydı bulunamadı.');
-        if (hold.status !== 'active') {
-          throw new ServerError(409, `Koltuk ayırma kaydı aktif değil (${hold.status}).`);
+        if (hold.status === 'consumed') {
+          throw new ServerError(
+            409,
+            'Bu koltuğun bileti zaten alındı. Biletlerim ekranında görünür.',
+          );
         }
+        if (hold.status !== 'active') throw holdEnded();
 
         const now = new Date();
         if (hold.expiresAt <= now) {
@@ -126,9 +146,7 @@ export function createCheckoutService(database: () => Database = serverDatabase)
         if (seat.tripId !== input.tripId || seat.seatNo !== input.seatNo) {
           throw new ServerError(400, 'Koltuk ayırma kaydı istenen koltukla eşleşmiyor.');
         }
-        if (seat.status !== 'held') {
-          throw new ServerError(409, `Koltuk satın almaya uygun değil (${seat.status}).`);
-        }
+        if (seat.status !== 'held') throw holdEnded();
         const assertExpectedPrice = (totalMinor: number) => {
           if (input.expectedTotalMinor !== undefined && input.expectedTotalMinor !== totalMinor) {
             throw new ServerError(
@@ -195,9 +213,7 @@ export function createCheckoutService(database: () => Database = serverDatabase)
         return { state: 'created' as const, order };
       });
 
-      if (result.state === 'expired-hold') {
-        throw new ServerError(409, 'Koltuk ayırma süresi doldu. Lütfen tekrar koltuk seçin.');
-      }
+      if (result.state === 'expired-hold') throw holdEnded();
       return result.order;
     },
 
@@ -223,7 +239,7 @@ export function createCheckoutService(database: () => Database = serverDatabase)
           return { state: 'already-paid' as const, payment: existingPayment, ticket };
         }
         if (order.status !== 'pending') {
-          throw new ServerError(409, `Sipariş ödemeye uygun değil (${order.status}).`);
+          throw new ServerError(409, 'Bu sipariş artık ödenemez. Yeniden koltuk seçmek gerekiyor.');
         }
         assertTripOnSale(trip);
 
@@ -303,10 +319,7 @@ export function createCheckoutService(database: () => Database = serverDatabase)
         return { state: 'paid-now' as const, payment, ticket };
       });
 
-      if (result.state === 'expired-order') throw new ServerError(409, 'Siparişin süresi doldu.');
-      if (result.state === 'expired-hold') {
-        throw new ServerError(409, 'Koltuk ayırma süresi doldu veya artık aktif değil.');
-      }
+      if (result.state !== 'already-paid' && result.state !== 'paid-now') throw holdEnded();
       return {
         payment: result.payment,
         ticket: result.ticket,
