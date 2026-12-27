@@ -37,7 +37,13 @@ export {
   createTicketService,
   createTicketQrPayload,
 } from './server/ticket-service.js';
-export { adminService, createAdminService, adminFleetFreshness } from './server/admin-service.js';
+export {
+  adminService,
+  createAdminService,
+  adminFleetFreshness,
+  type TicketFilter,
+} from './server/admin-service.js';
+export { tripAdminService, createTripAdminService } from './server/trip-admin-service.js';
 export { driverAdminService, createDriverAdminService } from './server/driver-admin-service.js';
 export {
   trackingService,

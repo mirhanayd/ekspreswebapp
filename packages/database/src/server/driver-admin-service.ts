@@ -4,14 +4,13 @@ import { and, eq, ne, sql } from 'drizzle-orm';
 import * as schema from '../schema/index.js';
 import { serverDatabase } from './database.js';
 import { ServerError } from './errors.js';
+import { isUuid } from './validation.js';
 
 type Database = ReturnType<typeof serverDatabase>;
 const nextTokenBoundary = () => new Date((Math.floor(Date.now() / 1000) + 1) * 1000);
 
 function uuid(value: string) {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
-    throw new ServerError(422, 'Geçersiz kimlik.');
-  }
+  if (!isUuid(value)) throw new ServerError(422, 'Geçersiz kimlik.');
   return value;
 }
 
@@ -28,8 +27,7 @@ function driverInput(value: unknown) {
     firstName.length < 2 ||
     firstName.length > 100 ||
     lastName.length < 2 ||
-    lastName.length > 100 ||
-    false
+    lastName.length > 100
   ) {
     throw new ServerError(422, 'Geçerli ad, e-posta ve soyad gerekli.');
   }
@@ -93,10 +91,6 @@ export function createDriverAdminService(database: () => Database = serverDataba
         });
         return { ...user, temporaryPassword };
       });
-    },
-
-    async createDriver(adminId: string, input: unknown) {
-      return this.createDriverAccount(adminId, input);
     },
 
     async setDriverActive(adminId: string, driverId: string, isActive: boolean) {
@@ -173,10 +167,6 @@ export function createDriverAdminService(database: () => Database = serverDataba
         .where(eq(schema.tripDrivers.tripId, trip.id))
         .limit(1);
       return assignment ?? { driverId: null, assignedAt: null };
-    },
-
-    async getTripDriver(tripId: string) {
-      return this.getAssignment(tripId);
     },
 
     async assign(
@@ -272,16 +262,6 @@ export function createDriverAdminService(database: () => Database = serverDataba
       });
     },
 
-    async assignTripDriver(
-      adminId: string,
-      tripId: string,
-      driverId: string,
-      override = false,
-      reason?: string,
-    ) {
-      return this.assign(adminId, tripId, driverId, override, reason);
-    },
-
     async unassign(adminId: string, tripId: string) {
       return database().transaction(async (tx) => {
         const [trip] = await tx
@@ -307,10 +287,6 @@ export function createDriverAdminService(database: () => Database = serverDataba
         });
         return { driverId: null, unchanged: false };
       });
-    },
-
-    async unassignTripDriver(adminId: string, tripId: string) {
-      return this.unassign(adminId, tripId);
     },
   };
 }

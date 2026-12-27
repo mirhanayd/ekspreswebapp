@@ -14,7 +14,7 @@ const ACCOUNT_LIMIT = 8;
 const ADDRESS_LIMIT = 60;
 
 /** The caller's IP address as the hosting platform reports it, or null when there is no proxy. */
-export function clientAddress(headers: { get(_name: string): string | null }) {
+export function clientAddress(headers: Pick<Headers, 'get'>) {
   return (
     headers.get('x-real-ip')?.trim() ||
     headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||

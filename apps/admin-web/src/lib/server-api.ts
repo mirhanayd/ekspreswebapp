@@ -20,7 +20,12 @@ export async function adminApiJson<T>(path: string): Promise<T> {
   // An expired/revoked cookie would otherwise crash the page and middleware would keep
   // bouncing /login back to /dashboard; the GET logout clears it first.
   if (!sessionValid) redirect('/api/auth/logout');
-  return (await adminData(path)) as T;
+  return read<T>(path);
+}
+
+function read<T>(path: string) {
+  const { pathname, searchParams } = new URL(path, 'http://admin.internal');
+  return adminData(pathname, searchParams) as Promise<T>;
 }
 
 /**
@@ -32,7 +37,7 @@ export async function adminApiJsonOptional<T>(path: string, fallback: T): Promis
   if (!token) return fallback;
   try {
     await requireAdminToken(token);
-    return (await adminData(path)) as T;
+    return await read<T>(path);
   } catch {
     return fallback;
   }

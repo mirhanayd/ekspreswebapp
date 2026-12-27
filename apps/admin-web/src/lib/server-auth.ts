@@ -21,12 +21,18 @@ export function requireAdmin(request: NextRequest) {
   return requireAdminToken(request.cookies.get(ADMIN_ACCESS_TOKEN_COOKIE)?.value);
 }
 
-export async function adminData(path: string) {
+export async function adminData(path: string, search?: URLSearchParams) {
   if (path === '/admin/drivers') return driverAdminService.listDrivers();
   if (path === '/admin/metrics') return adminService.getMetrics();
   if (path === '/admin/overview') return adminService.getOverview();
   if (path === '/admin/transport') return adminService.getTransport();
-  if (path === '/admin/tickets') return adminService.getTickets();
+  if (path === '/admin/tickets') {
+    return adminService.getTickets({
+      query: search?.get('query') ?? undefined,
+      status: search?.get('status') || undefined,
+      tripId: search?.get('tripId') || undefined,
+    });
+  }
   if (path.startsWith('/admin/tickets/')) return adminService.getTicket(path.slice(15));
   if (path === '/admin/fleet') return adminService.getFleet();
   if (path === '/admin/reports') return adminService.getReports();

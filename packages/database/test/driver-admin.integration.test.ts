@@ -101,12 +101,14 @@ describe('driver administration against isolated PostgreSQL', () => {
       password: 'temporary-strong-password',
     });
     const firstInput = input('First');
-    const first = await service.createDriver(adminId, firstInput);
+    const first = await service.createDriverAccount(adminId, firstInput);
     driverIds.push(first.id);
-    const second = await service.createDriver(adminId, input('Second'));
+    const second = await service.createDriverAccount(adminId, input('Second'));
     driverIds.push(second.id);
     expect(first).not.toHaveProperty('passwordHash');
-    await expect(service.createDriver(adminId, firstInput)).rejects.toMatchObject({ status: 409 });
+    await expect(service.createDriverAccount(adminId, firstInput)).rejects.toMatchObject({
+      status: 409,
+    });
     const auth = createAuthService(() => client.db);
     const principal = await auth.login(
       { email: firstInput.email, password: first.temporaryPassword },

@@ -18,6 +18,8 @@ export type CheckoutOrderInput = {
   passengerPhone?: string;
   passengerEmail?: string;
   idempotencyKey?: string;
+  /** What the passenger was shown. The price still comes from the seat; this only refuses a surprise. */
+  expectedTotalMinor?: number;
 };
 
 function requiredText(value: unknown, field: string, maximum: number) {
@@ -51,6 +53,9 @@ export function validateCheckoutOrderInput(input: unknown): CheckoutOrderInput {
     passengerPhone: optionalText(value.passengerPhone, 'passengerPhone', 40),
     passengerEmail: email,
     idempotencyKey: optionalText(value.idempotencyKey, 'idempotencyKey', 200),
+    expectedTotalMinor: Number.isSafeInteger(value.expectedTotalMinor)
+      ? (value.expectedTotalMinor as number)
+      : undefined,
   };
 }
 
@@ -124,6 +129,18 @@ export function createCheckoutService(database: () => Database = serverDatabase)
         if (seat.status !== 'held') {
           throw new ServerError(409, `Koltuk satın almaya uygun değil (${seat.status}).`);
         }
+        const assertExpectedPrice = (totalMinor: number) => {
+          if (input.expectedTotalMinor !== undefined && input.expectedTotalMinor !== totalMinor) {
+            throw new ServerError(
+              409,
+              'Bilet fiyatı değişti. Yeni tutarı kontrol et.',
+              'PRICE_CHANGED',
+              {
+                totalMinor,
+              },
+            );
+          }
+        };
 
         const activeOrder = await tx.query.orders.findFirst({
           where: and(
@@ -134,6 +151,7 @@ export function createCheckoutService(database: () => Database = serverDatabase)
           ),
         });
         if (activeOrder) {
+          assertExpectedPrice(activeOrder.totalMinor);
           // A retry after a failed payment may carry corrected details; the ticket must show them.
           const [order] = await tx
             .update(schema.orders)
@@ -148,6 +166,7 @@ export function createCheckoutService(database: () => Database = serverDatabase)
           return { state: 'existing' as const, order };
         }
 
+        assertExpectedPrice(seat.priceMinor);
         // Web orders do not choose a stop yet, so the passenger alights at the route end.
         const trip = await tx.query.trips.findFirst({
           where: eq(schema.trips.id, input.tripId),

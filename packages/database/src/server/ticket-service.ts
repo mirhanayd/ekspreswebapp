@@ -54,11 +54,10 @@ export function createTicketService(database: () => Database = serverDatabase) {
       const now = new Date();
       for (const ticket of tickets) {
         const safe = safeTicket(ticket);
+        const { status, departureTime } = ticket.trip;
+        const underWay = status === 'boarding' || status === 'in_transit';
         if (ticket.status === 'cancelled') groups.cancelled.push(safe);
-        else if (
-          ticket.trip.departureTime < now &&
-          !['boarding', 'in_transit'].includes(ticket.trip.status)
-        ) {
+        else if (status === 'completed' || (departureTime < now && !underWay)) {
           groups.past.push(safe);
         } else groups.active.push(safe);
       }

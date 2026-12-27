@@ -65,29 +65,33 @@ export async function createBookingWorld(client: TestClient) {
     originId: stopIds[0]!,
     destinationId: stopIds[2]!,
   });
+  // Stored last stop first, so a query that forgets to order the stops is noticed.
   await db.insert(schema.routeStops).values(
-    stopIds.map((locationId, index) => ({
-      routeId,
-      locationId,
-      stopOrder: index + 1,
-      estimatedMinutesFromStart: index * 45,
-    })),
+    stopIds
+      .map((locationId, index) => ({
+        routeId,
+        locationId,
+        stopOrder: index + 1,
+        estimatedMinutesFromStart: index * 45,
+      }))
+      .reverse(),
   );
-  await db.insert(schema.buses).values({
-    id: busId,
-    plateNumber: `T-${marker.slice(0, 12)}`,
-    model: 'Test Coach',
-    seatLayout: {
-      layout: '2+1',
-      items: ['1', '2', '3', '4', '5', '6', '7'].map((seatNo, index) => ({
-        type: 'seat',
-        seatNo,
-        row: index + 1,
-        column: 1,
-      })),
-    },
-    totalSeats: 7,
-  });
+  const busIds: string[] = [];
+  async function bus(seats = ['1', '2', '3', '4', '5', '6', '7'], id: string = randomUUID()) {
+    busIds.push(id);
+    await db.insert(schema.buses).values({
+      id,
+      plateNumber: `T-${id.slice(0, 12)}`,
+      model: 'Test Coach',
+      seatLayout: {
+        layout: '2+1',
+        items: seats.map((seatNo, index) => ({ type: 'seat', seatNo, row: index + 1, column: 1 })),
+      },
+      totalSeats: seats.length,
+    });
+    return id;
+  }
+  await bus(undefined, busId);
 
   async function trip({
     departsInHours = 24,
@@ -163,6 +167,11 @@ export async function createBookingWorld(client: TestClient) {
     return row!;
   }
 
+  /** Hands a trip made elsewhere to this world, so cleanup removes it too. */
+  function track(tripId: string) {
+    tripIds.push(tripId);
+  }
+
   async function assignDriver(tripId: string, assignee = driverId) {
     await db.insert(schema.tripDrivers).values({ tripId, driverId: assignee });
   }
@@ -191,7 +200,7 @@ export async function createBookingWorld(client: TestClient) {
       await db.delete(schema.trips).where(inArray(schema.trips.id, ids));
     }
     await db.delete(schema.adminAuditLog).where(inArray(schema.adminAuditLog.actorId, userIds));
-    await db.delete(schema.buses).where(inArray(schema.buses.id, [busId]));
+    await db.delete(schema.buses).where(inArray(schema.buses.id, busIds));
     await db.delete(schema.routeStops).where(inArray(schema.routeStops.routeId, [routeId]));
     await db.delete(schema.routes).where(inArray(schema.routes.id, [routeId]));
     await db.delete(schema.locations).where(inArray(schema.locations.id, stopIds));
@@ -207,7 +216,9 @@ export async function createBookingWorld(client: TestClient) {
     stopIds,
     routeId,
     busId,
+    bus,
     trip,
+    track,
     ticket,
     assignDriver,
     cleanup,

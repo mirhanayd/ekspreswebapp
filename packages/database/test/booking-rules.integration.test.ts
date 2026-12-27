@@ -4,6 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import * as schema from '../src/schema/index.js';
 import { createCheckoutService } from '../src/server/checkout-service.js';
 import { createSeatService } from '../src/server/seat-service.js';
+import { createTicketService } from '../src/server/ticket-service.js';
 import { createTransportService } from '../src/server/transport-service.js';
 import {
   createBookingWorld,
@@ -129,6 +130,18 @@ describe('booking rules against PostgreSQL', () => {
     const paid = await checkout.getOrder(corrected.id, world.userId);
     expect(paid.passengerFirstName).toBe('Ayşe');
     expect(paid.passengerPhone).toBe('0555 111 22 33');
+  });
+
+  it('files a ticket under past trips as soon as the driver finishes, not before', async () => {
+    const [finished, delayed, missed] = [
+      await world.trip({ departsInHours: 1, status: 'completed' }),
+      await world.trip({ departsInHours: -30, status: 'in_transit' }),
+      await world.trip({ departsInHours: -30 }),
+    ];
+    for (const tripId of [finished, delayed, missed]) await world.ticket(tripId, '1');
+    const wallet = await createTicketService(() => client.db).getMyTickets(world.userId);
+    expect(wallet.active.map((ticket) => ticket.tripId)).toEqual([delayed]);
+    expect(wallet.past.map((ticket) => ticket.tripId).sort()).toEqual([finished, missed].sort());
   });
 
   it('puts the seat back on sale when a payment arrives after the hold expired', async () => {
