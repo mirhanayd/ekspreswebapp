@@ -3,7 +3,7 @@
  * Caches only static, non-personal assets. API responses (manifest, passenger PII, GPS)
  * and server-rendered pages are never stored; offline navigations get a static notice.
  */
-const VERSION = 'ske-driver-v1';
+const VERSION = 'ske-driver-v2';
 const STATIC_CACHE = `${VERSION}-static`;
 const PRECACHE = [
   '/offline.html',

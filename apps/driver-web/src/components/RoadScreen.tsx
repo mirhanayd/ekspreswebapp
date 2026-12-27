@@ -1,12 +1,23 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, ChevronLeft, MapPin, Phone, TriangleAlert } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronLeft,
+  MapPin,
+  Phone,
+  TriangleAlert,
+  Undo2,
+} from 'lucide-react';
 import type { DriverMapPosition } from './DriverProvider';
 import { RouteMap } from './RouteMap';
-import { dative, formatKm, formatTime, OPERATIONS_PHONE } from '@/lib/format';
+import { dative, formatDuration, formatKm, formatTime, OPERATIONS_PHONE } from '@/lib/format';
+import { gpsStatus } from '@/lib/gps-status';
 import { measureRoute, projectOnRoute, type Coordinates } from '@/lib/route-math';
 import { firstNames, stopCounts, type Person, type TripStop } from '@/lib/trip-model';
+import { useNow } from '@/lib/use-now';
 
 const PLANNING_SPEED_KPH = 54;
 /** Distance at which the arrival button starts to glow. */
@@ -31,6 +42,44 @@ function Counts({ down, up }: { down: number; up: number }) {
   );
 }
 
+/** Says whether passengers can see the bus, and offers the way out when they cannot. */
+function GpsPill({
+  sharing,
+  lastLocationAt,
+  speedKph,
+  onStart,
+}: {
+  sharing: boolean;
+  lastLocationAt: number | null;
+  speedKph: number | null;
+  onStart: () => void;
+}) {
+  const now = useNow(10_000);
+  const gps = gpsStatus({ sharing, lastLocationAt, now });
+  if (gps.state === 'off') {
+    return (
+      <button type="button" className="glass pill pill-warn" onClick={onStart}>
+        <i aria-hidden />
+        GPS kapalı · Aç
+      </button>
+    );
+  }
+  if (gps.state === 'live') {
+    return (
+      <span className="glass pill" role="status">
+        <i className="pulse-dot" aria-hidden />
+        Yolda{speedKph === null ? '' : ` · ${Math.round(speedKph)} km/sa`}
+      </span>
+    );
+  }
+  return (
+    <span className="glass pill pill-warn" role="status">
+      <i aria-hidden />
+      {gps.state === 'stale' ? `Konum gitmiyor · ${gps.minutes} dk` : 'Konum bekleniyor'}
+    </span>
+  );
+}
+
 export function RoadScreen({
   visible,
   mapIn,
@@ -40,10 +89,12 @@ export function RoadScreen({
   index,
   position,
   sharing,
+  lastLocationAt,
   onboard,
   plate,
   onHome,
   onArrive,
+  onReturn,
   onStartGps,
 }: {
   visible: boolean;
@@ -54,10 +105,12 @@ export function RoadScreen({
   index: number;
   position: DriverMapPosition | null;
   sharing: boolean;
+  lastLocationAt: number | null;
   onboard: number;
   plate: string;
   onHome: () => void;
   onArrive: () => void;
+  onReturn: () => void;
   onStartGps: () => void;
 }) {
   const stop = stops[Math.min(index, stops.length - 1)];
@@ -95,7 +148,6 @@ export function RoadScreen({
   const upList = people.filter(
     (person) => person.from === stop.index && person.status === 'pending',
   );
-  const speed = position ? Math.round(position.speedKph) : null;
   const report = OPERATIONS_PHONE
     ? `sms:${OPERATIONS_PHONE}?body=${encodeURIComponent(`Sefer ${plate}: `)}`
     : '';
@@ -147,17 +199,12 @@ export function RoadScreen({
         <button type="button" className="round glass" aria-label="Ana ekrana dön" onClick={onHome}>
           <ChevronLeft size={20} strokeWidth={2.4} aria-hidden />
         </button>
-        {sharing ? (
-          <span className="glass pill">
-            <i className="pulse-dot" aria-hidden />
-            Yolda{speed === null ? '' : ` · ${speed} km/s`}
-          </span>
-        ) : (
-          <button type="button" className="glass pill pill-warn" onClick={onStartGps}>
-            <i aria-hidden />
-            GPS kapalı · Aç
-          </button>
-        )}
+        <GpsPill
+          sharing={sharing}
+          lastLocationAt={lastLocationAt}
+          speedKph={position?.speedKph ?? null}
+          onStart={onStartGps}
+        />
         <span className="glass pill pill-end">Araçta {onboard}</span>
       </div>
 
@@ -169,7 +216,7 @@ export function RoadScreen({
             <h2>{stop.name}</h2>
             <span className="next-distance">
               {progress
-                ? `${formatKm(progress.remaining)} km · ≈ ${progress.minutes} dk`
+                ? `${formatKm(progress.remaining)} km · ≈ ${formatDuration(progress.minutes)}`
                 : 'Konum bekleniyor'}
             </span>
           </div>
@@ -180,7 +227,19 @@ export function RoadScreen({
         </div>
 
         <div className="leg">
-          <span>{previous.short}</span>
+          {index > 0 ? (
+            <button
+              type="button"
+              className="leg-back"
+              aria-label={`${previous.short} durağına geri dön`}
+              onClick={onReturn}
+            >
+              <Undo2 size={14} strokeWidth={2.6} aria-hidden />
+              {previous.short}
+            </button>
+          ) : (
+            <span>{previous.short}</span>
+          )}
           <div className="leg-bar" aria-hidden>
             <b style={{ width: `${progress?.percent ?? 0}%` }} />
             <em style={{ left: `${progress?.percent ?? 0}%` }} />

@@ -1,28 +1,40 @@
 /** Optional operations-center number for the "Ara" / "Sorun bildir" actions. */
 export const OPERATIONS_PHONE = process.env.NEXT_PUBLIC_OPERATIONS_PHONE?.replace(/\s/g, '') || '';
 
-export function formatTime(value: string | Date) {
-  return new Intl.DateTimeFormat('tr-TR', { hour: '2-digit', minute: '2-digit' }).format(
-    new Date(value),
-  );
-}
+/** The timetable runs on Turkish time, whatever zone the phone is set to. */
+export const OPERATIONS_TIME_ZONE = 'Europe/Istanbul';
 
-export function formatDate(value: string) {
-  return new Intl.DateTimeFormat('tr-TR', {
-    weekday: 'short',
-    day: '2-digit',
-    month: 'short',
-  }).format(new Date(value));
-}
+const formatter = (options: Intl.DateTimeFormatOptions, locale = 'tr-TR') => {
+  const format = new Intl.DateTimeFormat(locale, { ...options, timeZone: OPERATIONS_TIME_ZONE });
+  return (value: string | number | Date) => format.format(new Date(value));
+};
+
+export const formatTime = formatter({ hour: '2-digit', minute: '2-digit' });
+
+const longDay = formatter({ weekday: 'long', day: 'numeric', month: 'long' });
+const shortDay = formatter({ weekday: 'short', day: 'numeric', month: 'short' });
+
+/** YYYY-MM-DD on the Turkish calendar, to compare days. */
+export const dayKey = formatter({ year: 'numeric', month: '2-digit', day: '2-digit' }, 'en-CA');
 
 export function formatToday(value: number) {
-  const date = new Date(value);
-  const day = new Intl.DateTimeFormat('tr-TR', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-  }).format(date);
-  return `${day} · ${formatTime(date)}`;
+  return `${longDay(value)} · ${formatTime(value)}`;
+}
+
+/** "Bugün", "Yarın" or "12 Ocak Pazartesi"; in a list "12 Oca Pzt". */
+export function dayLabel(value: string | Date, now: number, short = false) {
+  const day = dayKey(value);
+  if (day === dayKey(now)) return 'Bugün';
+  if (day === dayKey(now + 24 * 60 * 60 * 1000)) return 'Yarın';
+  return short ? shortDay(value) : longDay(value);
+}
+
+/** 45 → "45 dk", 89 → "1 sa 29 dk", 2000 → "1 gün". */
+export function formatDuration(minutes: number) {
+  if (minutes < 60) return `${minutes} dk`;
+  if (minutes >= 24 * 60) return `${Math.floor(minutes / (24 * 60))} gün`;
+  const rest = minutes % 60;
+  return `${Math.floor(minutes / 60)} sa${rest && minutes < 6 * 60 ? ` ${rest} dk` : ''}`;
 }
 
 /** 7.2 → "7,2". */

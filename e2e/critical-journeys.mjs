@@ -283,7 +283,7 @@ export async function runDriverUiJourney(baseURL) {
 
     const seat = page.getByRole('button', { name: new RegExp(`^Koltuk ${ticket.seatNo}: `) });
     await seat.click();
-    const card = page.getByRole('region', { name: 'Yolcu bilgisi' });
+    const card = page.getByRole('dialog', { name: 'Yolcu bilgisi' });
     await visible(card, 'passenger card');
     await card.getByRole('button', { name: 'İndi', exact: true }).click();
     const undo = page.getByRole('button', { name: 'Geri al' });
@@ -300,7 +300,19 @@ export async function runDriverUiJourney(baseURL) {
     await expectStatus(manifestStatus, 'alighted');
     await noPageOverflow(page);
 
+    // Without signal a mark is kept on the phone and sent as soon as the connection is back.
     await page.getByRole('button', { name: 'Otobüs planı' }).click();
+    await context.setOffline(true);
+    await seat.click();
+    await card.getByRole('button', { name: 'Geri al', exact: true }).click();
+    await visible(page.getByText('1 yolcu işareti bağlantı gelince gönderilecek'), 'offline note');
+    assert.equal((await manifestStatus('TKT-DEMO-AKTIF')).boardingStatus, 'alighted');
+    await context.setOffline(false);
+    await expectStatus(manifestStatus, 'boarded');
+    await page
+      .getByText('1 yolcu işareti bağlantı gelince gönderilecek')
+      .waitFor({ state: 'detached' });
+
     await page.getByRole('button', { name: 'Haritaya dön' }).click();
     await visible(page.locator('.bubble[data-state="next"]'), 'next stop bubble');
     await visible(page.getByRole('button', { name: /vardım$/ }), 'arrival button');
@@ -309,7 +321,7 @@ export async function runDriverUiJourney(baseURL) {
     assert.equal(worker.status(), 200, 'maplibre worker must be reachable');
     await noPageOverflow(page);
     process.stdout.write(
-      'PASS driver UI: today → 41-seat plan → passenger card → undo → list → road view at 390 px\n',
+      'PASS driver UI: today → 41-seat plan → passenger card → undo → list → offline mark → road view at 390 px\n',
     );
   } catch (error) {
     await mkdir('test-results', { recursive: true });

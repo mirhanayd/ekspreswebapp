@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Check } from 'lucide-react';
+import { ConfirmSheet, LeaveSheet } from './ConfirmSheet';
 import { useDriver } from './DriverProvider';
 import type { MarkStatus } from './PassengerCard';
-import { LeaveSheet, StopScreen } from './StopScreen';
+import { StopScreen } from './StopScreen';
 import { TodayScreen } from './TodayScreen';
+import { formatDuration, formatTime } from '@/lib/format';
 import {
   initialProgress,
   routeCoordinates,
@@ -16,9 +18,8 @@ import {
 } from '@/lib/trip-model';
 
 // MapLibre is large and only the road view needs it.
-const RoadScreen = dynamic(() => import('./RoadScreen').then((module) => module.RoadScreen), {
-  ssr: false,
-});
+const loadRoadScreen = () => import('./RoadScreen').then((module) => module.RoadScreen);
+const RoadScreen = dynamic(loadRoadScreen, { ssr: false });
 
 type Flow = { stop: number; view: 'durak' | 'yolda' };
 type Toast = {
@@ -26,6 +27,8 @@ type Toast = {
   undo: { ticketId: string; status: BoardingStatus } | null;
 };
 
+/** Boarding cannot be taken back in this app, so starting it earlier than this is confirmed. */
+const EARLY_BOARDING_MINUTES = 90;
 const TOAST_MS = 3800;
 const POP_MS = 300;
 const FLOW_KEY = 'ske-driver-flow:';
@@ -60,10 +63,16 @@ export function DriverApp() {
     trip,
     trips,
     loading,
+    loaded,
     message,
+    gpsMessage,
     notice,
+    dismissNotice,
     counts,
     sharing,
+    statusBusy,
+    unsentMarks,
+    lastLocationAt,
     latestPosition,
     setTripStatus,
     setPassengerStatus,
@@ -80,12 +89,14 @@ export function DriverApp() {
   const [mapIn, setMapIn] = useState(true);
   const [popSeat, setPopSeat] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const [earlyMinutes, setEarlyMinutes] = useState<number | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [toastOn, setToastOn] = useState(false);
   const timers = useRef<number[]>([]);
   const toastTimer = useRef<number | undefined>(undefined);
   const popTimer = useRef<number | undefined>(undefined);
+  const closing = useRef(false);
   const tripId = trip?.id ?? null;
 
   const later = useCallback((run: () => void, ms: number) => {
@@ -119,6 +130,7 @@ export function DriverApp() {
       readFlow(tripId) ?? initialProgress(trip, tripStops(trip), routeCoordinates(trip, stops));
     setFlow(next);
     setConfirm(false);
+    setEarlyMinutes(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tripId]);
 
@@ -134,6 +146,7 @@ export function DriverApp() {
   // so the entry keeps the router's own state.
   useEffect(() => {
     const onPop = () => {
+      closing.current = false;
       if (!(window.history.state as { skeTrip?: boolean } | null)?.skeTrip) setScreen('home');
     };
     window.addEventListener('popstate', onPop);
@@ -178,8 +191,14 @@ export function DriverApp() {
       .catch(() => undefined);
   }, [screen, sharing, startLocationSharing, trip?.status]);
 
+  // Fetched while the bus still stands at the stop, where the connection is better than on the road.
+  useEffect(() => {
+    if (screen === 'trip') void loadRoadScreen().catch(() => undefined);
+  }, [screen]);
+
   const enterTrip = useCallback(async () => {
     if (!trip) return;
+    setEarlyMinutes(null);
     if (trip.status === 'scheduled' && !(await setTripStatus('boarding'))) return;
     const next = readFlow(trip.id) ?? initialProgress(trip, stops, coordinates);
     updateFlow(next);
@@ -189,10 +208,35 @@ export function DriverApp() {
     else showRoad(260);
   }, [coordinates, revealSeats, setTripStatus, showRoad, stops, trip, updateFlow]);
 
+  const startOrReturn = useCallback(() => {
+    if (!trip) return;
+    const minutes = Math.round((new Date(trip.departureTime).getTime() - Date.now()) / 60_000);
+    if (trip.status === 'scheduled' && minutes > EARLY_BOARDING_MINUTES) setEarlyMinutes(minutes);
+    else void enterTrip();
+  }, [enterTrip, trip]);
+
   const goHome = useCallback(() => {
-    if ((window.history.state as { skeTrip?: boolean } | null)?.skeTrip) window.history.back();
-    else setScreen('home');
+    // history.back() takes effect later; a second call before that would leave the app.
+    if (closing.current) return;
+    if ((window.history.state as { skeTrip?: boolean } | null)?.skeTrip) {
+      closing.current = true;
+      window.history.back();
+    } else setScreen('home');
   }, []);
+
+  // The open trip can be cancelled or handed to someone else meanwhile. Whatever comes next is
+  // another trip, so the driver chooses on the Today screen instead of landing inside it.
+  const openTripId = useRef<string | null>(null);
+  useEffect(() => {
+    if (screen === 'trip' && openTripId.current && openTripId.current !== tripId) goHome();
+    openTripId.current = tripId;
+  }, [goHome, screen, tripId]);
+
+  /** Back to the stop just left, for someone who comes running or was marked wrongly. */
+  const returnToPrevious = useCallback(() => {
+    updateFlow({ stop: Math.max(0, flow.stop - 1), view: 'durak' });
+    revealSeats(340);
+  }, [flow.stop, revealSeats, updateFlow]);
 
   const arrive = useCallback(() => {
     updateFlow({ ...flow, view: 'durak' });
@@ -299,97 +343,153 @@ export function DriverApp() {
     (person) => person.from === stopIndex && person.status === 'pending',
   );
   const items = trip?.bus.seatLayout?.items ?? [];
+  // Before the first answer the Today card itself says what is wrong.
+  const problem = loaded ? message : '';
+  const status =
+    notice ||
+    (unsentMarks
+      ? `Bağlantı yok. ${unsentMarks} yolcu işareti bağlantı gelince gönderilecek.`
+      : gpsMessage);
 
   return (
-    <div className="app" data-screen={screen}>
-      {message || notice ? (
-        <div className="banner" role={message ? 'alert' : 'status'}>
-          <span>{message || notice}</span>
-          {message ? (
-            <button type="button" onClick={reload}>
-              Yenile
+    <div className="app" data-screen={screen} data-banner={Boolean(problem || status)}>
+      <Banner
+        message={problem}
+        status={status}
+        onReload={reload}
+        onDismiss={notice ? dismissNotice : undefined}
+      />
+
+      <div className="app-body">
+        {loading && !loaded ? (
+          <div className="splash" role="status">
+            Seferler yükleniyor…
+          </div>
+        ) : (
+          <TodayScreen
+            visible={screen === 'home'}
+            driver={driver}
+            trip={trip}
+            trips={trips}
+            loadError={loaded ? null : message || 'İnternet bağlantını kontrol edip tekrar dene.'}
+            busy={statusBusy}
+            stops={stops}
+            people={people}
+            stopIndex={stopIndex}
+            onEnter={startOrReturn}
+            onSelect={(id) => void switchTrip(id)}
+            onReload={reload}
+          />
+        )}
+        <ConfirmSheet
+          open={earlyMinutes !== null && trip !== null}
+          title={`Kalkışa ${formatDuration(earlyMinutes ?? 0)} var`}
+          text={`${trip ? formatTime(trip.departureTime) : ''} seferi için yolcu alımını şimdi başlatmak geri alınamaz.`}
+          cancelLabel="Vazgeç"
+          confirmLabel="Şimdi başlat"
+          onCancel={() => setEarlyMinutes(null)}
+          onConfirm={() => void enterTrip()}
+        />
+
+        <section className="trip" data-on={onTrip} aria-hidden={!onTrip} aria-label="Sefer">
+          {trip && stops.length ? (
+            <>
+              {roadUsed ? (
+                <RoadScreen
+                  visible={onRoad}
+                  mapIn={mapIn}
+                  coordinates={coordinates}
+                  stops={mapStops}
+                  people={people}
+                  index={stopIndex}
+                  position={latestPosition}
+                  sharing={sharing}
+                  lastLocationAt={lastLocationAt}
+                  onboard={counts.boarded}
+                  plate={trip.bus.plateNumber}
+                  onHome={goHome}
+                  onArrive={arrive}
+                  onReturn={returnToPrevious}
+                  onStartGps={startLocationSharing}
+                />
+              ) : null}
+              <StopScreen
+                visible={atStop}
+                items={items}
+                people={people}
+                stops={stops}
+                index={stopIndex}
+                departed={trip.status === 'in_transit'}
+                busy={leaving}
+                seatsIn={seatsIn}
+                revealed={revealed}
+                popSeat={popSeat}
+                onBack={stopBack}
+                onLeave={leave}
+                onMark={mark}
+              />
+              <LeaveSheet
+                open={confirm}
+                people={waitingHere}
+                onWait={() => setConfirm(false)}
+                onGo={() => void departStop()}
+              />
+            </>
+          ) : null}
+        </section>
+
+        <div
+          className="toast"
+          role="status"
+          data-on={toastOn}
+          data-context={atStop ? 'stop' : onRoad ? 'road' : 'home'}
+        >
+          <span aria-hidden className="toast-tick">
+            <Check size={14} strokeWidth={3.4} />
+          </span>
+          <span className="toast-text">{toast?.text}</span>
+          {toast?.undo ? (
+            <button type="button" onClick={undo}>
+              Geri al
             </button>
           ) : null}
         </div>
-      ) : null}
-
-      {loading && !trip ? (
-        <div className="splash" role="status">
-          Seferler yükleniyor…
-        </div>
-      ) : (
-        <TodayScreen
-          visible={screen === 'home'}
-          driver={driver}
-          trip={trip}
-          trips={trips}
-          stops={stops}
-          people={people}
-          stopIndex={stopIndex}
-          onEnter={() => void enterTrip()}
-          onSelect={(id) => void switchTrip(id)}
-        />
-      )}
-
-      <section className="trip" data-on={onTrip} aria-hidden={!onTrip} aria-label="Sefer">
-        {trip && stops.length ? (
-          <>
-            {roadUsed ? (
-              <RoadScreen
-                visible={onRoad}
-                mapIn={mapIn}
-                coordinates={coordinates}
-                stops={mapStops}
-                people={people}
-                index={stopIndex}
-                position={latestPosition}
-                sharing={sharing}
-                onboard={counts.boarded}
-                plate={trip.bus.plateNumber}
-                onHome={goHome}
-                onArrive={arrive}
-                onStartGps={startLocationSharing}
-              />
-            ) : null}
-            <StopScreen
-              visible={atStop}
-              items={items}
-              people={people}
-              stops={stops}
-              index={stopIndex}
-              seatsIn={seatsIn}
-              revealed={revealed}
-              popSeat={popSeat}
-              onBack={stopBack}
-              onLeave={leave}
-              onMark={mark}
-            />
-            <LeaveSheet
-              open={confirm}
-              people={waitingHere}
-              onWait={() => setConfirm(false)}
-              onGo={() => void departStop()}
-            />
-          </>
-        ) : null}
-      </section>
-
-      <div
-        className="toast"
-        role="status"
-        data-on={toastOn}
-        data-context={atStop ? 'stop' : onRoad ? 'road' : 'home'}
-      >
-        <span aria-hidden className="toast-tick">
-          <Check size={14} strokeWidth={3.4} />
-        </span>
-        <span className="toast-text">{toast?.text}</span>
-        {toast?.undo ? (
-          <button type="button" onClick={undo}>
-            Geri al
-          </button>
-        ) : null}
       </div>
+    </div>
+  );
+}
+
+/** One line at the top: what went wrong, or else what the driver should know. */
+function Banner({
+  message,
+  status,
+  onReload,
+  onDismiss,
+}: {
+  message: string;
+  status: string;
+  onReload: () => void;
+  onDismiss?: () => void;
+}) {
+  if (message) {
+    return (
+      <div className="banner" role="alert">
+        <span>{message}</span>
+        <button type="button" onClick={onReload}>
+          Yenile
+        </button>
+      </div>
+    );
+  }
+  if (!status) return null;
+  return (
+    <div className="banner" data-tone="info" role="status">
+      <span>{status}</span>
+      {onDismiss ? (
+        <button type="button" onClick={onDismiss}>
+          Tamam
+        </button>
+      ) : null}
     </div>
   );
 }

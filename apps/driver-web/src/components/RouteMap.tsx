@@ -20,9 +20,17 @@ const FOLLOW_MS = 900;
 /** Below this zoom the whole route is in view, so only the next stop keeps its bubble. */
 const OVERVIEW_ZOOM = 9;
 
+/** How soon to ask for the base map again when it could not be loaded. */
+const BASE_MAP_RETRY_MS = 20_000;
+const MAP_TEXT = {
+  'Map.Title': 'Sefer rota haritası',
+  'Marker.Title': 'Durak',
+  'AttributionControl.ToggleAttribution': 'Harita kaynakları',
+};
+
 type CameraMode = 'follow' | 'overview' | 'free';
 
-function mapStyle(): string | maplibregl.StyleSpecification {
+function baseMapStyle(): string | maplibregl.StyleSpecification {
   const custom = process.env.NEXT_PUBLIC_MAP_STYLE_URL;
   if (custom) return custom;
   const mapTilerKey = process.env.NEXT_PUBLIC_MAPTILER_KEY;
@@ -50,6 +58,52 @@ const line = (coordinates: Coordinates) => ({
   properties: {},
   geometry: { type: 'LineString' as const, coordinates },
 });
+
+/** The route on plain ground: needs no network, so the drive never waits for the base map. */
+function routeStyle(coordinates: Coordinates): maplibregl.StyleSpecification {
+  const source = (data: Coordinates) => ({ type: 'geojson' as const, data: line(data) });
+  const layer = (id: string, color: string, width: number, from = id) => ({
+    id,
+    type: 'line' as const,
+    source: from,
+    layout: { 'line-cap': 'round' as const, 'line-join': 'round' as const },
+    paint: { 'line-color': color, 'line-width': width },
+  });
+  return {
+    version: 8,
+    sources: {
+      route: source(coordinates),
+      'route-done': source([]),
+      'route-todo': source(coordinates),
+    },
+    layers: [
+      { id: 'ground', type: 'background', paint: { 'background-color': '#0D0E11' } },
+      layer('route-casing', '#08090B', 11, 'route'),
+      layer('route-done', '#5B616D', 4),
+      layer('route-todo', '#F3F4F6', 4.5),
+    ],
+  };
+}
+
+/** Slides a base map under the route that is already on screen. */
+function underRoute(
+  previous: maplibregl.StyleSpecification | undefined,
+  next: maplibregl.StyleSpecification,
+): maplibregl.StyleSpecification {
+  return {
+    ...next,
+    sources: {
+      ...next.sources,
+      ...Object.fromEntries(
+        Object.entries(previous?.sources ?? {}).filter(([id]) => id.startsWith('route')),
+      ),
+    },
+    layers: [
+      ...next.layers,
+      ...(previous?.layers ?? []).filter((layer) => layer.id.startsWith('route')),
+    ],
+  };
+}
 
 type Slot = {
   stop: TripStop;
@@ -132,7 +186,8 @@ export function RouteMap({
     instance.easeTo({
       center: [current.longitude, current.latitude],
       zoom: FOLLOW_ZOOM,
-      padding: { top: 120, bottom: insetRef.current + 24, left: 0, right: 0 },
+      // Not `padding`: the map would keep it, and the whole route would no longer fit beside it.
+      offset: [0, (120 - insetRef.current - 24) / 2],
       duration,
       essential: true,
     });
@@ -167,43 +222,28 @@ export function RouteMap({
     if (!container.current || coordinates.length < 2) return;
     const instance = new maplibregl.Map({
       container: container.current,
-      style: mapStyle(),
+      style: routeStyle(coordinates),
       center: coordinates[0],
       zoom: 8,
       attributionControl: { compact: true },
+      locale: MAP_TEXT,
     });
     map.current = instance;
 
-    let added = false;
-    const setup = () => {
-      if (added) return;
-      added = true;
-      instance.addSource('route', { type: 'geojson', data: line(coordinates) });
-      instance.addSource('route-done', { type: 'geojson', data: line([]) });
-      instance.addSource('route-todo', { type: 'geojson', data: line(coordinates) });
-      const round = { 'line-cap': 'round', 'line-join': 'round' } as const;
-      instance.addLayer({
-        id: 'route-casing',
-        type: 'line',
-        source: 'route',
-        layout: round,
-        paint: { 'line-color': '#08090B', 'line-width': 11 },
+    let baseMapLoaded = false;
+    let retry: number | undefined;
+    const loadBaseMap = () => {
+      window.clearTimeout(retry);
+      if (baseMapLoaded) return;
+      instance.setStyle(baseMapStyle(), {
+        transformStyle: (previous, next) => {
+          baseMapLoaded = true;
+          return underRoute(previous, next);
+        },
       });
-      instance.addLayer({
-        id: 'route-done',
-        type: 'line',
-        source: 'route-done',
-        layout: round,
-        paint: { 'line-color': '#5B616D', 'line-width': 4 },
-      });
-      instance.addLayer({
-        id: 'route-todo',
-        type: 'line',
-        source: 'route-todo',
-        layout: round,
-        paint: { 'line-color': '#F3F4F6', 'line-width': 4.5 },
-      });
+    };
 
+    instance.once('style.load', () => {
       setSlots(
         stops.flatMap((stop) => {
           if (!stop.point) return [];
@@ -235,10 +275,14 @@ export function RouteMap({
       frame();
       paintRoute(instance, latest.current);
       setReady(true);
-    };
-    // `load` waits for every first tile; the route and stops must not.
-    instance.once('style.load', setup);
-    instance.once('load', setup);
+      loadBaseMap();
+    });
+    instance.on('error', () => {
+      if (baseMapLoaded) return; // A single missing tile; MapLibre asks for it again by itself.
+      window.clearTimeout(retry);
+      retry = window.setTimeout(loadBaseMap, BASE_MAP_RETRY_MS);
+    });
+    window.addEventListener('online', loadBaseMap);
     // A finger on the map hands the camera to the driver until they pick a mode again.
     const release = (event: { originalEvent?: unknown }) => {
       if (event.originalEvent) setMode('free');
@@ -247,6 +291,8 @@ export function RouteMap({
     instance.on('zoomstart', release);
 
     return () => {
+      window.clearTimeout(retry);
+      window.removeEventListener('online', loadBaseMap);
       setReady(false);
       setSlots([]);
       bus.current = null;
@@ -322,7 +368,7 @@ export function RouteMap({
 
   return (
     <div className="map-fill">
-      <div ref={container} className="map-canvas" role="img" aria-label="Sefer rota haritası" />
+      <div ref={container} className="map-canvas" />
       {slots.map((slot) => createPortal(renderDot(slot.stop), slot.dot, `dot-${slot.stop.id}`))}
       {slots.map((slot) =>
         createPortal(renderBubble(slot.stop), slot.bubble, `bubble-${slot.stop.id}`),

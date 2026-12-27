@@ -11,7 +11,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { dative, formatTime } from '@/lib/format';
+import { formatTime, locative } from '@/lib/format';
 import type { BoardingStatus, Person, TripStop } from '@/lib/trip-model';
 
 export type CardRole = 'down' | 'up' | 'stay';
@@ -126,8 +126,11 @@ export const PassengerCard = forwardRef<
       ref={ref}
       className="sheet card-sheet"
       data-phase={phase}
+      role="dialog"
+      aria-modal="true"
       aria-label="Yolcu bilgisi"
       aria-hidden={phase === 'closed'}
+      tabIndex={-1}
       style={{ transformOrigin: `${origin.x}px ${origin.y}px` }}
     >
       <span aria-hidden className="grip" />
@@ -217,8 +220,7 @@ export const PassengerCard = forwardRef<
               </div>
             ) : (
               <span className="person-info">
-                Yolculuğu sürüyor ·{' '}
-                {to ? `${dative(to.short)} ${formatTime(to.time)}’de inecek` : ''}
+                {to ? `${locative(to.short)} inecek · ${formatTime(to.time)}` : 'Yolculuğu sürüyor'}
               </span>
             )}
           </div>

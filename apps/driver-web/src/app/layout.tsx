@@ -1,11 +1,9 @@
 import type { Metadata, Viewport } from 'next';
 import { Archivo } from 'next/font/google';
-import { cookies } from 'next/headers';
-import { authService } from '@ekspres/database';
 import './globals.css';
-import { DriverProvider, type DriverIdentity } from '@/components/DriverProvider';
+import { DriverProvider } from '@/components/DriverProvider';
 import { PwaRegister } from '@/components/PwaRegister';
-import { ACCESS_TOKEN_COOKIE } from '@/lib/auth';
+import { currentDriver } from '@/lib/session';
 
 // The width axis powers the wide clock figures.
 const archivo = Archivo({
@@ -16,11 +14,11 @@ const archivo = Archivo({
 });
 
 export const metadata: Metadata = {
-  title: 'Siirt Kurtalan Ekspres | Sürücü',
-  description: 'Sürücü operasyon uygulaması',
-  applicationName: 'SKE Sürücü',
+  title: 'Siirt Kurtalan Ekspres | Şoför',
+  description: 'Sefer, yolcu ve canlı konum yönetimi',
+  applicationName: 'SKE Şoför',
   manifest: '/manifest.webmanifest',
-  appleWebApp: { capable: true, title: 'SKE Sürücü', statusBarStyle: 'black-translucent' },
+  appleWebApp: { capable: true, title: 'SKE Şoför', statusBarStyle: 'black-translucent' },
   icons: {
     icon: [
       { url: '/icons/favicon-32.png', sizes: '32x32', type: 'image/png' },
@@ -38,22 +36,14 @@ export const viewport: Viewport = {
   colorScheme: 'dark',
 };
 
-async function currentDriver(): Promise<DriverIdentity | null> {
-  const token = (await cookies()).get(ACCESS_TOKEN_COOKIE)?.value;
-  if (!token) return null;
-  try {
-    const user = await authService.session(token);
-    return user.role === 'driver'
-      ? { firstName: user.firstName, lastName: user.lastName, email: user.email }
-      : null;
-  } catch {
-    // The client provider handles expired sessions via the API's 401 path.
-    return null;
-  }
-}
-
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const driver = await currentDriver();
+  // Without a session the pages still render: the provider answers a 401 with the login page.
+  const user = await currentDriver().catch(() => null);
+  const driver = user && {
+    firstName: user.firstName,
+    lastName: user.lastName,
+    email: user.email,
+  };
   return (
     <html lang="tr">
       <body className={archivo.variable}>

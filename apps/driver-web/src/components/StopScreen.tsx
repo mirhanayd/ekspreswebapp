@@ -1,12 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronLeft, List, Phone, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronLeft, List, X } from 'lucide-react';
 import { BusPlan, type StopFilter } from './BusPlan';
 import { PassengerCard, type CardEntry, type MarkStatus } from './PassengerCard';
 import { ablative, formatTime, locative } from '@/lib/format';
 import type { SeatLayoutItem } from '@/lib/seat-plan';
 import { seatState, stopCounts, type Person, type TripStop } from '@/lib/trip-model';
+import { useDialog } from '@/lib/use-dialog';
 
 type Phase = 'closed' | 'pre' | 'open' | 'closing';
 type Geometry = {
@@ -44,6 +45,8 @@ export function StopScreen({
   people,
   stops,
   index,
+  departed,
+  busy,
   seatsIn,
   revealed,
   popSeat,
@@ -56,6 +59,9 @@ export function StopScreen({
   people: Person[];
   stops: TripStop[];
   index: number;
+  /** The bus has already left the first stop; the driver may still come back to it. */
+  departed: boolean;
+  busy: boolean;
   seatsIn: boolean;
   revealed: boolean;
   popSeat: string | null;
@@ -148,6 +154,8 @@ export function StopScreen({
     );
   }, []);
 
+  useDialog(phase === 'open', sheet, close);
+
   const markFromCard = useCallback<MarkStatus>(
     (person, status, label) => close(() => onMark(person, status, label)),
     [close, onMark],
@@ -179,7 +187,7 @@ export function StopScreen({
       ? 'Kalkış durağı'
       : last
         ? `Son durak · ${formatTime(stop.time)}`
-        : `Vardınız · ${formatTime(stop.time)}`;
+        : `Ara durak · ${formatTime(stop.time)}`;
   const plan = mode === 'plan';
   const raised = phase === 'open' && plan;
   const focused = seat ? seatState(people, seat, index) : null;
@@ -325,8 +333,16 @@ export function StopScreen({
       </div>
 
       <footer className="stop-foot">
-        <button type="button" className="leave" data-ready={!pending} onClick={onLeave}>
-          <span>{last ? 'Seferi bitir' : index === 0 ? 'Seferi başlat' : 'Duraktan ayrıl'}</span>
+        <button
+          type="button"
+          className="leave"
+          data-ready={!pending}
+          disabled={busy}
+          onClick={onLeave}
+        >
+          <span>
+            {last ? 'Seferi bitir' : index === 0 && !departed ? 'Seferi başlat' : 'Duraktan ayrıl'}
+          </span>
           <small>
             {pending ? `${pending} yolcu bekliyor` : 'Hepsi tamam'}
             <ArrowRight size={18} strokeWidth={2.4} aria-hidden />
@@ -493,79 +509,5 @@ function ListRow({
         </span>
       )}
     </div>
-  );
-}
-
-/** "X yolcu henüz binmedi": shown when leaving a stop with passengers still waiting to board. */
-export function LeaveSheet({
-  open,
-  people,
-  onWait,
-  onGo,
-}: {
-  open: boolean;
-  people: Person[];
-  onWait: () => void;
-  onGo: () => void;
-}) {
-  return (
-    <>
-      <button
-        type="button"
-        className="scrim"
-        tabIndex={-1}
-        aria-label="Kapat"
-        data-on={open}
-        data-mounted={open}
-        onClick={onWait}
-      />
-      <section
-        className="sheet leave-sheet"
-        data-on={open}
-        aria-hidden={!open}
-        aria-label="Bekleyen yolcular"
-      >
-        <span aria-hidden className="grip" />
-        <div className="leave-text">
-          <h2>{people.length} yolcu henüz binmedi</h2>
-          <p>
-            Ayrılırsan bu yolcular “Gelmedi” olarak işaretlenir ve operasyon ekibine bildirilir.
-          </p>
-        </div>
-        <div className="leave-list">
-          {people.slice(0, 4).map((person) => (
-            <div key={person.id} className="leave-row">
-              <span className="row-seat" data-tone="up">
-                {person.seat}
-              </span>
-              <span className="row-text">
-                <strong>{person.name}</strong>
-                <small>{person.phone ?? 'Telefon kayıtlı değil'}</small>
-              </span>
-              {person.phone ? (
-                <a
-                  className="call"
-                  href={`tel:${person.phone.replace(/\s/g, '')}`}
-                  aria-label={`${person.name} adlı yolcuyu ara`}
-                >
-                  <Phone size={18} fill="currentColor" aria-hidden />
-                </a>
-              ) : null}
-            </div>
-          ))}
-          {people.length > 4 ? (
-            <p className="leave-more">ve {people.length - 4} yolcu daha</p>
-          ) : null}
-        </div>
-        <div className="leave-actions">
-          <button type="button" className="action" data-tone="ghost" onClick={onWait}>
-            Beklemeye devam
-          </button>
-          <button type="button" className="action" data-tone="primary" onClick={onGo}>
-            Gelmedi say, ayrıl
-          </button>
-        </div>
-      </section>
-    </>
   );
 }

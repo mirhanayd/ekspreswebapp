@@ -10,7 +10,7 @@ export async function POST(request: NextRequest) {
   try {
     const user = await authService.session(request.cookies.get(ACCESS_TOKEN_COOKIE)?.value);
     if (user.role !== 'driver') {
-      throw new ServerError(403, 'Bu hesap sürücü uygulamasına yetkili değil.');
+      throw new ServerError(403, 'Bu hesap şoför uygulamasına yetkili değil.');
     }
     const principal = await authService.changePassword(user.id, await readJsonBody(request));
     return driverSessionResponse(request, principal, { changed: true });

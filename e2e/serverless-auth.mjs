@@ -559,8 +559,8 @@ export async function runAlightingNotificationJourney(passengerURL, driverURL) {
     );
     // Later than every earlier fix, and within the clock drift the server accepts.
     let clock = Date.now();
-    const fix = async (km) => {
-      clock += 5_000;
+    const fix = async (km, secondsLater = 5) => {
+      clock += secondsLater * 1000;
       const point = pointBeforeRouteEnd(line, km);
       const response = await driver.post(`/api/driver/trips/${ticket.tripId}/location`, {
         data: { ...point, speedKph: 60, recordedAt: new Date(clock).toISOString() },
@@ -602,7 +602,9 @@ export async function runAlightingNotificationJourney(passengerURL, driverURL) {
     await acknowledge(one);
 
     await fix(0.5);
-    await fix(0.2);
+    // Positions are stored every 30 seconds. This one has to be, because the driver journey that
+    // follows starts from the stored position and expects the bus at the last stop.
+    await fix(0.2, 31);
     assert.deepEqual(await pending(), [], 'no further alerts after both thresholds');
 
     // Another passenger can neither read nor acknowledge this ticket's alerts.

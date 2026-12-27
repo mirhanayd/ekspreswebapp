@@ -118,10 +118,24 @@ p {
 .app {
   position: fixed;
   inset: 0;
+  display: flex;
+  flex-direction: column;
   max-width: 480px;
   margin-inline: auto;
   overflow: hidden;
   background: var(--bg);
+}
+
+/* The banner pushes the screens down instead of covering their buttons: it can stay for long. */
+.app-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.app[data-banner='true'] .app-body {
+  --safe-top: 0px;
 }
 
 .splash {
@@ -132,11 +146,8 @@ p {
 }
 
 .banner {
-  position: absolute;
-  z-index: 40;
-  left: 12px;
-  right: 12px;
-  top: calc(8px + var(--safe-top));
+  flex: none;
+  margin: calc(8px + var(--safe-top)) 12px 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -148,6 +159,12 @@ p {
   color: var(--noshow-soft);
   font-size: 14px;
   font-weight: 600;
+}
+
+.banner[data-tone='info'] {
+  background: #20242b;
+  border-color: #3a3f49;
+  color: #d5d9e0;
 }
 
 .banner span {
@@ -199,6 +216,7 @@ p {
 
 .logo {
   display: block;
+  align-self: flex-start;
   height: 34px;
   width: auto;
   filter: brightness(0) invert(1);
@@ -308,6 +326,11 @@ p {
   color: #7ee2a8;
 }
 
+.status[data-tone='off'] {
+  background: rgba(255, 107, 107, 0.14);
+  color: var(--noshow-soft);
+}
+
 .next-trip-main {
   display: flex;
   align-items: flex-end;
@@ -333,6 +356,12 @@ p {
 .next-trip-main > div > span {
   font-size: 19px;
   font-weight: 700;
+}
+
+.next-day {
+  font-size: 15px;
+  font-weight: 700;
+  color: #c9cdd5;
 }
 
 .coach {
@@ -1930,16 +1959,17 @@ p {
 .map-modes {
   position: absolute;
   right: 16px;
-  z-index: 2;
+  /* Above the panel, whose shadow would otherwise fall on the buttons. */
+  z-index: 4;
   display: flex;
   gap: 6px;
   transition: bottom 280ms var(--ease-spring);
 }
 
 .map-mode {
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 18px;
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 22px;
   font: inherit;
   font-size: 13px;
   font-weight: 700;
@@ -2278,6 +2308,27 @@ p {
   color: var(--muted);
 }
 
+.leg-back {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  margin: -8px 0;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  color: #c9cdd5;
+}
+
+/* The pill stays small in the row; the finger still gets 44 px. */
+.leg-back::after {
+  content: '';
+  position: absolute;
+  inset: -7px -4px;
+}
+
 .leg-next {
   color: var(--text);
 }
@@ -2528,6 +2579,44 @@ p {
   gap: 6px;
   font-size: 13px;
   font-weight: 700;
+  color: var(--muted);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.field-secret {
+  position: relative;
+  display: flex;
+}
+
+.field-secret input {
+  flex: 1;
+  min-width: 0;
+  padding-right: 84px;
+}
+
+.field-secret button {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--up-soft);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.field-hint {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
   color: var(--muted);
 }
 

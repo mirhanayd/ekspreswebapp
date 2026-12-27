@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#0B0D10" />
-    <title>Bağlantı yok | SKE Sürücü</title>
+    <title>Bağlantı yok | SKE Şoför</title>
     <style>
       body {
         margin: 0;
@@ -45,8 +45,11 @@
     <main>
       <img src="/icons/icon-192.png" width="72" height="72" alt="" />
       <h1>İnternet bağlantısı yok</h1>
-      <p>Sefer ve yolcu bilgileri yalnızca çevrimiçiyken gösterilir. Bağlantı gelince tekrar deneyin.</p>
+      <p>Sefer ve yolcu bilgileri yalnızca çevrimiçiyken gösterilir. Bağlantı gelince sayfa kendiliğinden açılır.</p>
       <button type="button" onclick="location.reload()">Tekrar dene</button>
     </main>
+    <script>
+      addEventListener('online', () => location.reload());
+    </script>
   </body>
 </html>

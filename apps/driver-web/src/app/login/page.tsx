@@ -3,11 +3,12 @@
 import Image from 'next/image';
 import { FormEvent, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { PasswordField } from '@/components/PasswordField';
 
 export default function DriverLoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState('sofor@siirtkurtalan.demo');
-  const [password, setPassword] = useState('Sofor123!');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
 
@@ -31,7 +32,7 @@ export default function DriverLoginPage() {
       router.replace('/');
       router.refresh();
     } catch {
-      setError('Bağlantı kurulamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.');
+      setError('Bağlantı yok. İnterneti kontrol edip tekrar dene.');
       setPending(false);
     }
   }
@@ -54,7 +55,7 @@ export default function DriverLoginPage() {
             Durakları, yolcuları ve canlı konumu tek ekrandan yönet.
           </p>
         </div>
-        <form onSubmit={submit} className="panel" style={{ padding: 0, border: 0 }}>
+        <form onSubmit={submit} className="form">
           <label className="field">
             E-posta
             <input
@@ -62,19 +63,17 @@ export default function DriverLoginPage() {
               onChange={(event) => setEmail(event.target.value)}
               type="email"
               autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
               required
             />
           </label>
-          <label className="field">
-            Şifre
-            <input
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              type="password"
-              autoComplete="current-password"
-              required
-            />
-          </label>
+          <PasswordField
+            label="Şifre"
+            value={password}
+            onChange={setPassword}
+            autoComplete="current-password"
+          />
           {error ? (
             <p className="alert" role="alert">
               {error}
@@ -83,6 +82,7 @@ export default function DriverLoginPage() {
           <button className="btn-main" disabled={pending} type="submit">
             {pending ? 'Giriş yapılıyor…' : 'Şoför paneline gir'}
           </button>
+          <p className="field-hint">Şifreni unuttuysan yöneticinden yeni bir geçici şifre iste.</p>
         </form>
       </section>
     </main>
