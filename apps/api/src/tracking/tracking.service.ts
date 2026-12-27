@@ -27,7 +27,7 @@ export class TrackingService implements OnModuleInit, OnModuleDestroy {
     });
 
     // Subscribe to the global tracking channel
-    this.subscriber.subscribe('trip_locations', (err, count) => {
+    this.subscriber.subscribe('trip_locations', (err) => {
       if (err) {
         this.logger.error(`Failed to subscribe to trip_locations: ${err.message}`);
       } else {

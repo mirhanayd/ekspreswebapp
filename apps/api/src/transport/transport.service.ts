@@ -22,7 +22,7 @@ export class TransportService {
   }
 
   async getTrips(dateStr?: string, originId?: string, destinationId?: string) {
-    let query = this.db
+    const query = this.db
       .select({
         trip: schema.trips,
         route: schema.routes,

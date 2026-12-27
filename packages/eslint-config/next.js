@@ -5,6 +5,9 @@ const project = resolve(process.cwd(), "tsconfig.json");
 module.exports = {
   extends: [
     "eslint:recommended",
+    // Turns off what the TypeScript compiler already checks, such as undefined names.
+    "plugin:@typescript-eslint/eslint-recommended",
+    "plugin:react-hooks/recommended",
     "prettier",
     require.resolve("@vercel/style-guide/eslint/next"),
     "eslint-config-turbo",
@@ -30,5 +33,18 @@ module.exports = {
     ".*.js",
     "node_modules/",
   ],
-  overrides: [{ files: ["*.js?(x)", "*.ts?(x)"] }],
+  overrides: [
+    { files: ["*.js?(x)", "*.ts?(x)"] },
+    // The plain rule also reports the parameter names inside type signatures.
+    {
+      files: ["*.ts?(x)"],
+      rules: {
+        "no-unused-vars": "off",
+        "@typescript-eslint/no-unused-vars": [
+          "warn",
+          { argsIgnorePattern: "^_", ignoreRestSiblings: true },
+        ],
+      },
+    },
+  ],
 };
