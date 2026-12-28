@@ -1,25 +1,33 @@
-# Siirt Kurtalan Ekspres Demo MVP
+# Siirt Kurtalan Ekspres
 
-A modern, responsive web application for a local bus company to showcase ticketing, real-time vehicle tracking, and seat reservations. This repository contains the monorepo foundation.
+The platform of a regional bus company: passengers buy a seat and follow their bus, drivers run the
+trip from their phone, and the operations centre plans trips, buses and drivers.
 
 ## Architecture
 
-This project is a Turborepo-managed monorepo containing:
+A Turborepo-managed monorepo. The three web apps run on Next.js (App Router) and talk to
+PostgreSQL/PostGIS through their own Route Handlers; they share one server layer.
 
 ### Apps
 
-- **`apps/passenger-web`**: Next.js (App Router) passenger interface.
-- **`apps/admin-web`**: Next.js (App Router) admin dashboard.
-- **`apps/api`**: NestJS backend API.
-- **`apps/tracking-simulator`**: Node.js CLI script for GPS simulation.
+| Path                      | What it is                                                                                                     | Local address           |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `apps/passenger-web`      | Passenger app (PWA): search, seat plan, demo payment, QR ticket, live map, alighting alerts                    | `http://localhost:3000` |
+| `apps/driver-web`         | Driver app (PWA): stops, seat plan, who gets on and off, GPS sharing; marks made without signal are sent later | `http://localhost:3003` |
+| `apps/admin-web`          | Operations centre: trips, driver accounts and assignments, tickets, live fleet, reports, change history        | `http://localhost:3002` |
+| `apps/tracking-simulator` | Command-line stand-in for the driver's phone, for showing live tracking without a bus                          | –                       |
+| `apps/api`                | NestJS API, kept only as a fallback until issue #73 is done; none of the screens need it                       | `http://localhost:3001` |
 
 ### Packages
 
-- **`packages/ui`**: React component library.
-- **`packages/contracts`**: Shared TypeScript definitions and enums.
-- **`packages/database`**: Drizzle ORM schemas and connections.
-- **`packages/eslint-config`**: Shared ESLint configuration.
-- **`packages/typescript-config`**: Shared TypeScript configuration.
+- **`packages/database`**: Drizzle schema and migrations, and in `src/server` every business rule
+  (sign-in, booking, tickets, tracking, trip planning) that the web apps share.
+- **`packages/contracts`**: Shared TypeScript definitions and enums of the legacy API.
+- **`packages/ui`**: React components.
+- **`packages/eslint-config`**, **`packages/typescript-config`**: Shared tool configuration.
+
+Rules that hold everywhere: times are stored in UTC and shown as Turkish time, money is stored in
+kuruş, and seats, payments and tickets are guarded by PostgreSQL transactions and constraints.
 
 ## Development
 
@@ -41,7 +49,7 @@ This project is a Turborepo-managed monorepo containing:
 
 ### Presentation Demo
 
-`pnpm demo:reset` is a guarded, local-only reset. It applies idempotent migrations and recreates stable accounts, locations, a PostGIS route, a 39-seat bus, future trips, an in-progress trip, and an active ticket. It is safe to rerun against the documented local database and refuses remote or production-like database targets.
+`pnpm demo:reset` is a guarded, local-only reset. It applies idempotent migrations and recreates stable accounts, locations, a PostGIS route, a 41-seat coach, trips for tomorrow and the day after, a trip that is under way, and an active ticket. It is safe to rerun against the documented local database and refuses remote or production-like database targets.
 
 Demo accounts:
 
@@ -50,29 +58,36 @@ Demo accounts:
 | Passenger | `yolcu@siirtkurtalan.demo` | `Demo123!`  |
 | Admin     | `admin@siirtkurtalan.demo` | `Admin123!` |
 
-For the passenger journey and operations view, run the API, passenger app, and admin app in
-separate terminals:
+The driver account (`sofor@siirtkurtalan.demo`) is in `packages/database/src/demo-constants.ts`.
+These accounts exist only in the local demo data; they must never be created on a real system.
+
+Run each app you want to show in its own terminal:
 
 ```bash
-pnpm --filter api dev
 pnpm --filter passenger-web dev
+```
+
+```bash
 pnpm --filter admin-web dev
 ```
 
-Open `http://localhost:3000`, sign in as the demo passenger, search tomorrow's Siirt → Diyarbakır service, select a seat, complete the simulated payment, and open the issued ticket. With the API running, `pnpm demo:journey` independently verifies login → hold → order → payment → ticket → QR through real HTTP requests.
+```bash
+pnpm --filter driver-web dev
+```
 
-For the live-tracking segment, start the deterministic simulator in a third terminal:
+Open `http://localhost:3000`, sign in as the demo passenger, search tomorrow's Siirt → Diyarbakır service, select a seat, complete the simulated payment, and open the issued ticket.
+
+For live tracking, start the simulator in another terminal:
 
 ```bash
 pnpm tracking:simulate
 ```
 
-Open the seeded active ticket from **Biletlerim** and choose **Canlı İzle**. The simulator publishes only the in-transit demo trip, follows its PostGIS LineString, and refreshes the entitled map every two seconds. `pnpm demo:reset` also clears the last Redis tracking snapshot; `pnpm tracking:reset` can clear only that snapshot.
+It drives the trip that is under way along its route, in fast motion, through the same server code as a driver's phone. Open the active ticket from **Biletlerim** and choose **Canlı izle**: the bus moves, the distance to the stop shrinks, and the 5 km and 1 km alerts appear about three minutes later. The live fleet in the operations centre shows the same bus. Without `ABLY_API_KEY` an open map asks for the position every 15 seconds; with it, positions arrive every two seconds. `SIMULATOR_START_PERCENT=94` starts just before the alerts. Alerts are sent once per ticket, so run `pnpm demo:reset` before the next presentation. The simulator refuses remote databases, because invented positions must never reach real passengers.
 
-The API is served at `http://localhost:3001/api/v1`; Swagger is available at `http://localhost:3001/api/docs`.
-The authenticated admin operations center is served at `http://localhost:3002`. Sign in with the
-local demo admin account to inspect dashboard metrics, transport data, tickets, reports, and the
-simulator-backed live fleet.
+The operations centre is served at `http://localhost:3002`. Sign in with the local demo admin account to plan trips, manage drivers, and inspect tickets, reports and the live fleet.
+
+The driver app is served at `http://localhost:3003` and is made for a phone-sized window. Tomorrow's 14:00 trip has passengers getting on and off at every stop.
 
 ### Critical E2E Gate
 
@@ -84,11 +99,12 @@ pnpm build
 pnpm test:e2e
 ```
 
-The runner resets and verifies the local demo state, starts the production API/passenger/admin and
-tracking processes, waits for their health endpoints, exercises the passenger purchase/QR/live-map
-and admin authorization/operations journeys, and always stops the exact processes it started.
-`pnpm test:e2e:full` performs the build and gate together; `pnpm test:e2e:headed` uses a visible
-browser for local diagnosis.
+The runner resets and verifies the local demo state, starts the production builds, and walks through the passenger, admin and driver journeys: buying a ticket, planning and cancelling a trip, the driver's day, GPS, alighting alerts and the simulated trip of the presentation. Every server journey runs with the legacy API unreachable, and the runner always stops the exact processes it started.
+`pnpm test:e2e:full` performs the build and gate together; `pnpm test:e2e:headed` uses a visible browser for local diagnosis.
+
+### Legacy API
+
+`pnpm --filter api dev` serves it at `http://localhost:3001/api/v1`, with Swagger at `http://localhost:3001/api/docs`. With it running, `pnpm demo:journey` verifies login → hold → order → payment → ticket → QR through its HTTP endpoints. It reads live positions from Redis; `pnpm tracking:reset` clears only those.
 
 ### Local Database
 
@@ -105,7 +121,7 @@ The local Postgres database runs on port `5432` mapped to `127.0.0.1`.
 - `pnpm db:migrate`: Apply migrations to the database.
 - `pnpm db:check`: Check migration consistency.
 - `pnpm db:verify`: Validate Postgres and PostGIS connection.
-- `pnpm db:test:integration`: Run database smoke tests.
+- `pnpm db:test:integration`: Run the business rules against PostgreSQL. Tests write and delete rows, so use a local database.
 
 ### Troubleshooting
 

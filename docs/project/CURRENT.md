@@ -2,84 +2,69 @@
 
 ## Verified Release Baseline
 
-- Driver presentation/staging restoration was merged by PR #71.
-- Passenger serverless authentication was merged by PR #77 at `e301a0f64f222d1757c858e17bfda84500530233`.
 - Staging uses Vercel for the three web apps and Neon PostgreSQL/PostGIS for durable data.
-- Render remains a temporary compatibility backend and currently causes visible free-tier cold starts.
+- Every screen reads and writes through same-origin Route Handlers and the shared server layer in
+  `packages/database/src/server`. No screen calls the NestJS API on Render any more; it stays available
+  as a rollback until #73 removes it.
+- The latest merged work is the staging field test (#112) and the driver map camera (#114).
 
 ## Current Phase
 
-Incremental serverless backend migration.
+A quality pass over the whole product before the first test with a real operator. It lives on the branch
+`claude/brave-knuth-m3dg39` and is not merged yet.
 
-## Passenger serverless checkpoints
+- **Time.** The database holds UTC on any machine; days, timetable hours and reports are Turkish.
+- **Booking.** Seats are sold only until departure, at the price the passenger saw. Retries never pay
+  twice, holds that ran out go back on sale, and one lock order (trip, order, seat, hold) rules out
+  deadlocks.
+- **Passenger app.** Search over 14 days, tickets that say when a trip is late, over or cancelled, a page
+  that shows the ticket facts without a connection, live tracking without Ably or WebGL 2.
+- **Driver app.** Marks made without signal are kept and sent later, "canlı" means that the server has the
+  position, passengers nobody marked stay in sight, and a temporary password must be replaced first.
+- **Operations centre.** Trips can be opened, changed, corrected and cancelled; a bus or driver is never
+  planned twice at the same time; every change is on record with a name and a reason.
+- **Sign-in.** Wrong passwords are limited per account and address (migration `0017`).
+- **Presentation.** The simulator drives the bus through the same code as a driver's phone, so the map,
+  the fleet and the 5 km / 1 km alerts work in a local demo.
 
-- #73 is the migration epic; #76 extracted shared server authentication and migrated passenger auth.
-- Driver signed JWT and credential logic now use the shared framework-neutral server layer.
-- Passenger register/login/me now query Neon from Node Route Handlers; logout remains local.
-- PR #77 passed full CI and HTTPS Preview auth smoke with the legacy API unavailable.
-- #78 / PR #79 migrated locations, routes, trip search and trip detail to shared Neon-backed queries and same-origin Node Route Handlers.
-- Passenger home/search/trip server renders reuse the same framework-neutral transport service and do not proxy those reads through Render.
-- #80 / PR #81 migrated seat inventory, hold/release, expiration and concurrency to PostgreSQL-backed serverless handlers without Redis/KV.
-- #82 / PR #83 migrated authenticated order creation, demo payment and owner-only order reads to shared PostgreSQL transactions and same-origin handlers.
-- #84 / PR #85 migrated passenger-owned ticket list/detail and short-lived QR payloads to shared Neon-backed services and same-origin handlers.
-- #86 / PR #87 migrated admin login, overview, transport, tickets, fleet and reports to shared Neon/PostGIS services and same-origin handlers.
-- #88 migrates passenger tracking bootstrap and fan-out from Render/Redis/Socket.IO to ticket-scoped managed realtime with Neon/PostGIS snapshots.
-- #106 rebuilds `apps/passenger-web` to the "Yolcu Uygulaması" design (light theme, Archivo, 41-seat SVG coach map, bottom-sheet payment, ticket with real QR, camera-following live tracking, View Transition screen changes) and adds alighting notifications: the driver GPS ingest evaluates every active ticket on the trip, sends one Web Push each at 5 km and 1 km of remaining road distance to the ticket's alighting stop (`0013_alighting-notifications` migration), and the passenger app shows an in-app banner when the device has no push delivery. Settings (5 km / 1 km / sound) are per passenger.
+Details and the deployment steps are in `docs/deployment/PRODUCTION.md`.
 
-## Previous Campaign
+## Open Issues
 
-- Issue #72: move driver operations off Render to Vercel Route Handlers + Neon.
-- Branch: `feature/72-serverless-backend-migration`.
-- Driver login, trip reads, trip status, passenger boarding state and GPS ingestion are being moved into the driver Vercel project.
-- JWT role and driver-to-trip assignment checks remain server-side.
-- GPS history remains durable in PostGIS.
-- `ABLY_API_KEY` is configured server-side for passenger and driver staging; the next Preview deployment verifies GPS publish and ticket-scoped receive before #88 merges.
-- Issue #73 tracks passenger/admin migration, realtime subscriber cutover and final Render/NestJS removal.
-- Issue #96 admin driver controls are implemented on the Vercel + Neon path: driver lifecycle,
-  server-generated temporary passwords, same-origin assignment handlers, overlap conflict/override
-  auditing, and live driver assignment/session revalidation.
-
-## Driver redesign (#108)
-
-- `apps/driver-web` is one screen: Today, then a trip layer alternating between a stop (top-down 41-seat plan, list) and the road (MapLibre with per-stop alighting/boarding bubbles).
-- Passenger state gains `alighted` (migration `0014_passenger-alighted`), so "İndi" is stored on the server. Depends on #107 for the 41-seat layout and the alighting stop default.
-- The current stop is device-local (`localStorage`); after a reinstall or on another device it is re-derived from the trip status and last GPS fix. There is no server-side stop log yet.
-
-## Driver stop data (#110)
-
-- `GET /api/driver/trips/:id/stops/:locationId` returns one stop's alighting and boarding passengers plus per-stop counts, behind the assigned-driver check.
-- Buses are converted to the 41-seat coach by migration `0015`; `0016` replaces the one-ticket-per-seat index with a per-leg exclusion constraint so a seat can change hands at a stop.
-- Checkout still sells whole trips only: its tickets keep the full-route leg. Segment sales need their own seat availability work.
-
-## Temporary Hybrid State
-
-- Driver HTTP operations: Vercel Route Handlers -> Neon.
-- Passenger authentication: Vercel Route Handlers -> Neon.
-- Passenger transport discovery: Vercel Route Handlers/shared server queries -> Neon.
-- Passenger seat inventory/holds: Vercel Route Handlers/shared PostgreSQL transactions -> Neon.
-- Passenger checkout/payment/order detail: Vercel Route Handlers/shared PostgreSQL transactions -> Neon.
-- Passenger ticket list/detail/QR: Vercel Route Handlers/shared server services -> Neon.
-- Admin HTTP operations: Vercel Route Handlers/shared Neon/PostGIS services.
-- Passenger live tracking: Vercel bootstrap/token handlers -> Neon/PostGIS + ticket-scoped Ably subscription while #88 is in review.
-- Render resources must not be deleted until passenger booking, tickets, admin and live tracking pass E2E on the replacement path.
-- The #96 integration suite requires an isolated PostgreSQL/PostGIS service; it is not run when
-  local Postgres is unavailable.
-
-## Driver Capability Set
-
-- Driver authentication is role-gated.
-- Drivers can access only assigned trips.
-- Assigned route stops and passenger manifests remain available.
-- Passenger status persists as `pending`, `boarded` or `no_show`.
-- Driver can update trip status.
-- Browser geolocation can submit positions for the assigned bus/trip.
-- PostGIS stores sampled durable tracking history.
+- **#73** remaining: remove the `/api/passenger` compatibility proxy, NestJS, Redis and the Render
+  resources, after the owner approves the removal.
+- **#93** done in code: trip steps in order, live account and assignment checks on every request, contact
+  data only while a trip is open, sign-in limit, tests for all of it. Remaining: a limit on GPS requests,
+  a KVKK review, and removing the demo accounts from staging before real drivers join.
+- **#94** done in code: refused clocks, late fixes that never move the bus back, retry without signal, last
+  confirmed position on screen. Remaining: positions far off the route are not refused, Ably outages are
+  only logged, and a locked phone stops sending (needs a native app or a GPS device in the bus).
 
 ## Next Gate
 
-- #108: run migration `0014` on Neon after `0013`, then field-test the stop flow on a phone with real GPS.
-- #106: generate a VAPID pair (`npx web-push generate-vapid-keys`), set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` on the passenger and driver Vercel projects, run migration `0013` on Neon, then verify a real Web Push on a phone (installed PWA, app closed) at 5 km and 1 km on staging.
+1. Run migration `0017` on Neon (**Staging Ops → migrate**, on this branch), then review and merge.
+2. Confirm that `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` and `ABLY_API_KEY` are set on the
+   passenger and driver Vercel projects.
+3. Test on real phones with **Staging Ops → field-test-seed**: GPS in a moving vehicle, and a push at 5 km
+   and 1 km with the app closed.
+4. Decide on the campaigns: they are announced but not applied at checkout, and end on 31 December 2026.
+5. Choose a payment provider before the first real sale; the payment is a demo.
 
-- Complete #88 CI and HTTPS Preview managed-realtime smoke with the legacy API unavailable.
-- Configure the same server-only `ABLY_API_KEY` in passenger and driver Vercel Preview/Production scopes if it is not already present.
-- Keep Render available as rollback until the passenger/admin/realtime replacement paths pass final E2E.
+## Known Limits
+
+- Checkout sells whole trips only; a ticket keeps the full-route leg. Selling part of a route needs its own
+  seat availability work.
+- The driver's current stop is stored on the phone. After a reinstall or on another phone it is derived from
+  the trip status and the last position.
+- An administrator can cancel a trip with all its tickets, but not a single ticket.
+
+## History
+
+- #72 moved driver login, trips, passenger states and GPS ingestion from Render to Vercel and Neon.
+- #76, #78, #80, #82, #84 and #86 did the same for passenger sign-in, search, seats, checkout, tickets and
+  the admin panel; #88 replaced Socket.IO with ticket-scoped managed realtime.
+- #96 added driver accounts and trip assignments to the admin panel.
+- #106 rebuilt the passenger app and added alighting alerts: the driver's GPS ingest sends one Web Push each
+  at 5 km and 1 km of road before the ticket's stop, with an in-app banner as fallback.
+- #108 and #110 rebuilt the driver app around stops, the 41-seat plan and the road view, added the state
+  `alighted`, and let a seat change hands at a stop.

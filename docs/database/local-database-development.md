@@ -64,7 +64,8 @@ Integration tests connect to the database to ensure behavior is correct.
 pnpm db:test:integration
 ```
 
-Tests do NOT run automatically in standard unit tests. A `DATABASE_URL` is required.
+Tests do NOT run automatically in standard unit tests. A `DATABASE_URL` is required. They write and delete
+rows, so point it at a local database that holds nothing you need.
 
 ## Destructive Reset
 
@@ -82,20 +83,10 @@ pnpm infra:reset
 - `@ekspres/database` does not connect on import; it uses a factory function `createDatabaseClient`.
 - No application schemas/business types should leak into `@ekspres/contracts`.
 - Drizzle operations must be kept server-side only.
+- The demo reset and the tracking simulator refuse any database that is not local.
 
 ## Troubleshooting
 
 - **Docker missing**: Install Docker Desktop. The commands require it.
 - **Port conflicts**: Check if another Postgres instance is running on 5432.
 - **Missing URL**: Create your `.env` file from `.env.example`.
-
-## Intentionally Deferred Database Work
-
-The following items are deferred to future phases:
-
-- Redis for caching and seat holds
-- Queue tools
-- Product domain database tables (trips, users, buses, routes, etc.)
-- Deployment automation for the production database
-- Authentication & User schemas
-- MapLibre integration
