@@ -229,10 +229,12 @@ async function seed(client: PoolClient) {
     [IDS.boarding, IDS.ticket],
   );
 
-  // Alerts already sent in an earlier run would block a fresh test.
+  // Alerts already sent in an earlier run would block a fresh test, and its last position would
+  // show the bus in Trabzon before it has left.
   await client.query(`DELETE FROM alighting_notification_dispatches WHERE ticket_id = $1`, [
     IDS.ticket,
   ]);
+  await client.query(`DELETE FROM tracking_positions WHERE trip_id = $1`, [IDS.trip]);
 
   // The driver app opens the first live trip, so the Siirt demo trip steps aside meanwhile.
   await client.query(

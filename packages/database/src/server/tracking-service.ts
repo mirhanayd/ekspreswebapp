@@ -36,6 +36,17 @@ export function managedTrackingChannel(tripId: string) {
   return `trip:${uuid(tripId, 'tripId')}:location`;
 }
 
+/** Every driver sends positions, so an outage is reported once a minute and not on each one. */
+const PUBLISH_FAILURE_REPORT_MS = 60 * 1000;
+let publishFailureReportedAt = 0;
+
+function reportPublishFailure(reason: string) {
+  if (Date.now() - publishFailureReportedAt < PUBLISH_FAILURE_REPORT_MS) return;
+  publishFailureReportedAt = Date.now();
+  console.error('Live position was not published:', reason);
+}
+
+/** Passengers still get the stored position when this fails, so it never rejects a driver's fix. */
 export async function publishManagedTrackingPosition(
   position: TrackingPosition,
   options: { apiKey?: string; fetcher?: typeof fetch } = {},
@@ -58,8 +69,10 @@ export async function publishManagedTrackingPosition(
         signal: AbortSignal.timeout(2000),
       },
     );
+    if (!response.ok) reportPublishFailure(`HTTP ${response.status}`);
     return response.ok;
-  } catch {
+  } catch (error) {
+    reportPublishFailure(error instanceof Error ? error.name : 'unknown error');
     return false;
   }
 }

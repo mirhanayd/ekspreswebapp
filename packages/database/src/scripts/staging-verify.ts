@@ -1,6 +1,7 @@
 import * as dotenv from 'dotenv';
 import { join } from 'path';
 import { Pool } from '../pg-pool.js';
+import { COACH_SEAT_COUNT } from '../seat-layout.js';
 import { STAGING_IDS } from '../staging-fixture-ids.js';
 
 dotenv.config({ path: join(process.cwd(), '../../.env') });
@@ -58,7 +59,7 @@ async function main() {
       row?.database_name !== 'ekspres_staging' ||
       row.active_trip_count !== '1' ||
       row.future_trip_count !== '3' ||
-      row.seat_count !== '156' ||
+      Number(row.seat_count) !== 4 * COACH_SEAT_COUNT ||
       row.assignment_count !== '4' ||
       Number(row.manifest_count) < 3 ||
       row.stop_count !== '4' ||

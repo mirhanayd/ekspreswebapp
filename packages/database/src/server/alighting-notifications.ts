@@ -375,8 +375,12 @@ export const webPushSender: PushSender = async (subscription, payload) => {
     );
     return response.statusCode >= 200 && response.statusCode < 300 ? 'sent' : 'failed';
   } catch (error) {
-    const status = (error as { statusCode?: number }).statusCode;
-    return status === 404 || status === 410 ? 'gone' : 'failed';
+    const { statusCode, name } = error as { statusCode?: number; name?: string };
+    if (statusCode === 404 || statusCode === 410) return 'gone';
+    // 403 usually means that the passenger and the driver project have different VAPID keys. The
+    // phone's address is as good as a key to it, so it stays out of the log.
+    console.error('Push was not delivered:', statusCode ? `HTTP ${statusCode}` : name);
+    return 'failed';
   }
 };
 

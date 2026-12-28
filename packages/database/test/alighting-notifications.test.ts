@@ -342,10 +342,34 @@ describe('web push transport', () => {
     );
   });
 
-  it('turns a timed-out request into a failure instead of throwing', async () => {
+  it('turns a timed-out or refused request into a reported failure instead of throwing', async () => {
     configure();
-    sendNotification.mockRejectedValue(new Error('Socket timeout'));
+    const report = vi.spyOn(console, 'error').mockImplementation(() => {});
+    sendNotification.mockRejectedValueOnce(new Error('Socket timeout'));
     await expect(webPushSender(subscription, payload)).resolves.toBe('failed');
+    sendNotification.mockRejectedValueOnce(
+      Object.assign(new Error('Received unexpected response code'), {
+        statusCode: 403,
+        endpoint: subscription.endpoint,
+      }),
+    );
+    await expect(webPushSender(subscription, payload)).resolves.toBe('failed');
+    expect(report.mock.calls).toEqual([
+      ['Push was not delivered:', 'Error'],
+      ['Push was not delivered:', 'HTTP 403'],
+    ]);
+    report.mockRestore();
+  });
+
+  it('forgets a phone that has withdrawn its permission without reporting it', async () => {
+    configure();
+    const report = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const statusCode of [404, 410]) {
+      sendNotification.mockRejectedValueOnce(Object.assign(new Error('gone'), { statusCode }));
+      await expect(webPushSender(subscription, payload)).resolves.toBe('gone');
+    }
+    expect(report).not.toHaveBeenCalled();
+    report.mockRestore();
   });
 
   it('skips sending without VAPID configuration', async () => {
