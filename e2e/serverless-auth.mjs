@@ -644,6 +644,55 @@ export async function runAlightingNotificationJourney(passengerURL, driverURL) {
   }
 }
 
+/** What a presentation shows: `pnpm tracking:simulate` drives the demo bus, and everybody sees it. */
+export async function runSimulatedTripJourney(passengerURL, adminURL) {
+  const passenger = await request.newContext({ baseURL: passengerURL });
+  const admin = await request.newContext({
+    baseURL: adminURL,
+    extraHTTPHeaders: { Origin: adminURL },
+  });
+  try {
+    for (const [context, data] of [
+      [passenger, { email: 'yolcu@siirtkurtalan.demo', password: 'Demo123!' }],
+      [admin, { email: 'admin@siirtkurtalan.demo', password: 'Admin123!' }],
+    ]) {
+      assert.equal((await context.post('/api/auth/login', { data })).status(), 200);
+    }
+    const wallet = await (await passenger.get('/api/tickets')).json();
+    const ticket = wallet.active.find((item) => item.ticketNo === 'TKT-DEMO-AKTIF');
+    assert.ok(ticket, 'the presentation requires the active seeded ticket');
+
+    const longitudes = new Set();
+    const deadline = Date.now() + 15_000;
+    while (longitudes.size < 3 && Date.now() < deadline) {
+      const response = await passenger.get(`/api/tracking/tickets/${ticket.id}/position`);
+      assert.equal(response.status(), 200);
+      const { latestPosition } = await response.json();
+      if (latestPosition) longitudes.add(latestPosition.longitude);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    const seen = [...longitudes];
+    assert.ok(seen.length >= 3, `the passenger sees the bus move (positions: ${seen.join(', ')})`);
+    assert.deepEqual(
+      seen,
+      [...seen].sort((a, b) => b - a),
+      'the bus drives west to Diyarbakır',
+    );
+
+    const overview = await (await admin.get('/api/admin/overview')).json();
+    assert.equal(
+      overview.liveVehicles,
+      1,
+      'the operations centre counts the simulated bus as live',
+    );
+    process.stdout.write(
+      'PASS presentation: simulator → passenger sees the bus move → operations centre counts it live\n',
+    );
+  } finally {
+    await Promise.all([passenger.dispose(), admin.dispose()]);
+  }
+}
+
 export async function runDriverAdministrationJourney(adminURL, driverURL) {
   const admin = await request.newContext({
     baseURL: adminURL,

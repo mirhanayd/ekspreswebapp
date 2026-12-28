@@ -1,6 +1,7 @@
 export { createDatabaseClient } from './client.js';
 export * as schema from './schema/index.js';
 export { validateConfig, type DatabaseConfig } from './config.js';
+export { assertLocalDatabase } from './local-only.js';
 export * from './server/driver-backend.js';
 export {
   buildStopManifest,

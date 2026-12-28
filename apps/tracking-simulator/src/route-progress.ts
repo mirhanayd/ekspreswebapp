@@ -38,6 +38,14 @@ export function pointAtProgress(coordinates: Coordinate[], progress: number): Co
   return coordinates[coordinates.length - 1];
 }
 
+/** Where the bus is one step later, as a share of the route. Above 1 it stands at the terminal. */
+export function nextProgress(progress: number, start: number) {
+  if (progress >= 1.1) return start;
+  // Time runs fast on the open road and slower at the end, where the 5 km and 1 km alerts come.
+  const onLastStretch = progress >= 0.94 && progress < 1;
+  return progress + (onLastStretch ? 0.002 : 0.01);
+}
+
 export function headingBetween(
   [longitudeA, latitudeA]: Coordinate,
   [longitudeB, latitudeB]: Coordinate,

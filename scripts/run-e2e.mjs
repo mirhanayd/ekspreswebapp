@@ -127,16 +127,11 @@ try {
       NEXT_PUBLIC_API_URL: 'http://127.0.0.1:3099/api/v1',
     },
   );
-  startService('tracking', ['apps/tracking-simulator/dist/index.js'], {
-    NODE_ENV: 'production',
-    SIMULATOR_HEALTH_PORT: '3003',
-  });
 
   await Promise.all([
     waitFor('api', 'http://127.0.0.1:3001/api/v1/status'),
     waitFor('passenger', 'http://127.0.0.1:3000'),
     waitFor('admin', 'http://127.0.0.1:3002/login'),
-    waitFor('tracking', 'http://127.0.0.1:3003/status'),
   ]);
 
   await new Promise((resolve, reject) => {
@@ -197,6 +192,16 @@ try {
   await runAlightingNotificationJourney('http://127.0.0.1:3010', 'http://127.0.0.1:3011');
   const { runDriverUiJourney } = await import('../e2e/critical-journeys.mjs');
   await runDriverUiJourney('http://127.0.0.1:3011');
+
+  // Last, on fresh demo data: the simulator keeps moving the bus the journeys above placed.
+  await command('pnpm', ['--filter', '@ekspres/database', 'demo:reset']);
+  startService('tracking', ['apps/tracking-simulator/dist/index.js'], {
+    NODE_ENV: 'production',
+    SIMULATOR_HEALTH_PORT: '3003',
+  });
+  await waitFor('tracking', 'http://127.0.0.1:3003/status');
+  const { runSimulatedTripJourney } = await import('../e2e/serverless-auth.mjs');
+  await runSimulatedTripJourney('http://127.0.0.1:3010', 'http://127.0.0.1:3002');
   if (rejectedLegacyRequests !== 0)
     throw new Error('Driver/tracking regression attempted a legacy API request.');
   exitCode = 0;

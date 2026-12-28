@@ -4,6 +4,7 @@ import * as dotenv from 'dotenv';
 import { join } from 'path';
 import { Pool, type PoolClient } from './pg-pool.js';
 import { DEMO_CREDENTIALS, DEMO_IDS, demoUuid } from './demo-constants.js';
+import { assertLocalDatabase } from './local-only.js';
 import { COACH_SEAT_COUNT, createCoachSeatLayout } from './seat-layout.js';
 import { operationsDay, operationsInstant, shiftOperationsDay } from './server/operations-time.js';
 
@@ -27,17 +28,6 @@ const routeStops = [
   { locationId: DEMO_IDS.batman, order: 3, minutes: 90 },
   { locationId: DEMO_IDS.diyarbakir, order: 4, minutes: 180 },
 ];
-
-function assertLocalDemoDatabase(connectionString: string) {
-  const url = new URL(connectionString);
-  const localHosts = new Set(['localhost', '127.0.0.1', '::1']);
-  const databaseName = url.pathname.replace(/^\//, '').toLowerCase();
-  if (!localHosts.has(url.hostname) || databaseName.includes('prod')) {
-    throw new Error(
-      'SAFETY GUARD: demo reset is allowed only for a local non-production database.',
-    );
-  }
-}
 
 /** A Turkish timetable hour `dayOffset` days from today, whatever zone the seed runs in. */
 function dateAt(dayOffset: number, time: string) {
@@ -304,8 +294,7 @@ async function insertStopScenario(client: PoolClient) {
 
 async function main() {
   const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) throw new Error('DATABASE_URL is not set');
-  assertLocalDemoDatabase(connectionString);
+  assertLocalDatabase(connectionString, 'demo reset');
 
   const pool = new Pool({ connectionString });
   const client = await pool.connect();
