@@ -41,11 +41,12 @@ kuruş, and seats, payments and tickets are guarded by PostgreSQL transactions a
 ### Setup
 
 1. Install dependencies: `pnpm install`
-2. Copy `.env.example` to `.env` (local only).
+2. Copy `.env.example` to `.env` (local only). Every app and script reads this one file.
 3. Start local infrastructure: `pnpm infra:up`
 4. Create the deterministic demo: `pnpm demo:reset`
 5. Verify the demo data: `pnpm demo:verify`
-6. Run development servers: `pnpm dev`
+6. Run development servers: `pnpm dev`. It builds the shared packages first; restart it after a change in
+   `packages/`.
 
 ### Presentation Demo
 
@@ -59,20 +60,12 @@ Demo accounts:
 | Admin     | `admin@siirtkurtalan.demo` | `Admin123!` |
 
 The driver account (`sofor@siirtkurtalan.demo`) is in `packages/database/src/demo-constants.ts`.
-These accounts exist only in the local demo data; they must never be created on a real system.
+These accounts are public knowledge: use them for the demo only, never on a system with real passengers.
 
-Run each app you want to show in its own terminal:
-
-```bash
-pnpm --filter passenger-web dev
-```
+Start the three web apps:
 
 ```bash
-pnpm --filter admin-web dev
-```
-
-```bash
-pnpm --filter driver-web dev
+pnpm dev --filter=passenger-web --filter=admin-web --filter=driver-web
 ```
 
 Open `http://localhost:3000`, sign in as the demo passenger, search tomorrow's Siirt → Diyarbakır service, select a seat, complete the simulated payment, and open the issued ticket.
@@ -104,7 +97,7 @@ The runner resets and verifies the local demo state, starts the production build
 
 ### Legacy API
 
-`pnpm --filter api dev` serves it at `http://localhost:3001/api/v1`, with Swagger at `http://localhost:3001/api/docs`. With it running, `pnpm demo:journey` verifies login → hold → order → payment → ticket → QR through its HTTP endpoints. It reads live positions from Redis; `pnpm tracking:reset` clears only those.
+`pnpm dev --filter=api` serves it at `http://localhost:3001/api/v1`, with Swagger at `http://localhost:3001/api/docs`. With it running, `pnpm demo:journey` verifies login → hold → order → payment → ticket → QR through its HTTP endpoints. It reads live positions from Redis; `pnpm tracking:reset` clears only those.
 
 ### Local Database
 

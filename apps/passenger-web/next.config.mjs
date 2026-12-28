@@ -1,3 +1,11 @@
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+// Next.js reads .env files from its own folder only, but locally every app shares the one at the
+// root of the repository. Variables that are already set win, so hosting and tests keep theirs.
+const rootEnv = fileURLToPath(new URL('../../.env', import.meta.url));
+if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
