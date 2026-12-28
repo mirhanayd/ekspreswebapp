@@ -163,7 +163,7 @@ export function NotificationSettingsSheet() {
               <span className="text-[8px] font-extrabold tracking-[0.06em]">KM</span>
             </span>
             <span className="flex min-w-0 flex-col gap-[2px]">
-              <span className="text-sm font-extrabold">Batman Otogarı’na 5 km kaldı</span>
+              <span className="text-sm font-extrabold">Durağına 5 km kaldı</span>
               <span className="text-[13px] text-[#3F434B]">Yaklaşık 6 dakika sonra ineceksin.</span>
             </span>
           </div>

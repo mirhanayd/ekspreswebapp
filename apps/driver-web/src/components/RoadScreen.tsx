@@ -15,7 +15,7 @@ import type { DriverMapPosition } from './DriverProvider';
 import { RouteMap } from './RouteMap';
 import { dative, formatDuration, formatKm, formatTime, OPERATIONS_PHONE } from '@/lib/format';
 import { gpsStatus } from '@/lib/gps-status';
-import { measureRoute, projectOnRoute, type Coordinates } from '@/lib/route-math';
+import { legProgress, type Coordinates } from '@/lib/route-math';
 import {
   firstNames,
   isRiding,
@@ -26,7 +26,6 @@ import {
 } from '@/lib/trip-model';
 import { useNow } from '@/lib/use-now';
 
-const PLANNING_SPEED_KPH = 54;
 /** Distance at which the arrival button starts to glow. */
 const ARRIVING_KM = 1.2;
 
@@ -135,17 +134,7 @@ export function RoadScreen({
 
   const progress = useMemo(() => {
     if (!position || coordinates.length < 2 || !stop.point || !previous.point) return null;
-    const cumulative = measureRoute(coordinates);
-    const bus = projectOnRoute(coordinates, cumulative, position).km;
-    const from = projectOnRoute(coordinates, cumulative, previous.point).km;
-    const to = projectOnRoute(coordinates, cumulative, stop.point).km;
-    const speed = position.speedKph >= 25 ? position.speedKph : PLANNING_SPEED_KPH;
-    const remaining = Math.max(0, to - bus);
-    return {
-      remaining,
-      minutes: Math.max(1, Math.round((remaining / speed) * 60)),
-      percent: to > from ? Math.min(100, Math.max(0, ((bus - from) / (to - from)) * 100)) : 0,
-    };
+    return legProgress(coordinates, previous.point, stop.point, position);
   }, [coordinates, position, previous.point, stop.point]);
 
   const downList = people.filter(
@@ -217,9 +206,11 @@ export function RoadScreen({
             <span className="eyebrow">Sonraki durak</span>
             <h2>{stop.name}</h2>
             <span className="next-distance">
-              {progress
-                ? `${formatKm(progress.remaining)} km · ≈ ${formatDuration(progress.minutes)}`
-                : 'Konum bekleniyor'}
+              {!progress
+                ? 'Konum bekleniyor'
+                : progress.passedBy === null
+                  ? `${formatKm(progress.remaining)} km · ≈ ${formatDuration(progress.minutes)}`
+                  : `Durak geçildi · ${formatKm(progress.passedBy)} km geride`}
             </span>
           </div>
           <div className="next-eta">

@@ -54,6 +54,33 @@ export function projectOnRoute(coordinates: Coordinates, cumulative: number[], p
   return best;
 }
 
+const PLANNING_SPEED_KPH = 54;
+/** Closer than this the bus is still at the stop, on whichever side of it the position falls. */
+const PASSED_KM = 1;
+
+/** Where the bus is between the stop it left and the next one. */
+export function legProgress(
+  coordinates: Coordinates,
+  previous: LngLat,
+  next: LngLat,
+  bus: LngLat & { speedKph: number },
+) {
+  const cumulative = measureRoute(coordinates);
+  const along = (point: LngLat) => projectOnRoute(coordinates, cumulative, point).km;
+  const from = along(previous);
+  const to = along(next);
+  const now = along(bus);
+  const speed = bus.speedKph >= 25 ? bus.speedKph : PLANNING_SPEED_KPH;
+  const remaining = Math.max(0, to - now);
+  return {
+    remaining,
+    minutes: Math.max(1, Math.round((remaining / speed) * 60)),
+    percent: to > from ? Math.min(100, Math.max(0, ((now - from) / (to - from)) * 100)) : 0,
+    /** How far the bus has driven on although nobody marked the arrival; null while it has not. */
+    passedBy: now - to >= PASSED_KM ? now - to : null,
+  };
+}
+
 /** Route coordinates split at the bus into the part behind it and the part ahead. */
 export function splitAtPosition(coordinates: Coordinates, cumulative: number[], point: LngLat) {
   const { index } = projectOnRoute(coordinates, cumulative, point);
